@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.26
+
+- Fireplace Compensation is now **Off, Smart or Manual**. **Smart** learns which rooms a fire warms, how fast, how soon it is felt and how long the warmth lasts, by comparing each room with where its own model says it would have been without the fire. After 5 fires of an hour or more, rooms it warms a lot are held back for their own warmth time, and rooms it warms a little are heated to a lower target. Until then it changes nothing and shows how far it has got. **Manual** is the old behaviour: the rooms you choose and how long the warmth lasts.
+- Every fire is recorded, and fires already in the log are read back, so Smart starts with what is known. A new fireplace starts on Smart; one that was On is Manual.
+- The fireplace card is redone: its state and an Edit button at the top, the Off / Smart / Manual choice, then what Smart learned or Manual's rooms and warmth time. Name, signal and Remove are behind Edit.
+- Smart Learning leaves out every room's readings while any fire burns and for 4 hours after, not only the rooms a fireplace was set to warm.
+- The header menu sits at the right, and the gear menu is gone: the System switch, the theme, the API docs and Log Out are in **Settings → General**.
+
 ## 0.5.25
 
 - Dashboard: tap a zone's card for its settings. **Mode** is Follow Building, Auto, Heat, Cool or Off, so one zone can be held to cooling while the building is on Auto. The dialog also holds the zone's **Baseline Temperature Target**. The card shows the zone's mode and says why it is waiting. The folded "Targets for zones" list is gone.
