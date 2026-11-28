@@ -25,6 +25,7 @@ from . import (
     db,
     early_cooling,
     fan,
+    fire_learning,
     fireplace,
     forecast,
     forecast_bias,
@@ -188,6 +189,8 @@ class Scheduler:
         self._shades = shades.ShadeController()
         self._forecast = forecast.Forecast()
         self._fireplaces = fireplace.FireplaceMonitor()
+        # A room a lit fire warms a little is heated to a lower target (Smart).
+        room_manager.set_fire_easing(self._fireplaces.eased_rooms)
         self._calendars = house.CalendarWatch()
         self._building_plan = building_mode.Planner()
         self._fan = fan.Manager()
@@ -1435,8 +1438,8 @@ class Scheduler:
 
     async def _evaluate_fireplaces(self) -> set[str]:
         """Re-read every fireplace; log what changed and return the zones whose
-        set-aside rooms changed."""
-        before = self._fireplaces.set_aside_rooms()
+        set-aside or heated-less rooms changed."""
+        before = {**self._fireplaces.set_aside_rooms(), **self._fireplaces.eased_rooms()}
         try:
             notes = await self._fireplaces.evaluate(
                 self._db_conn,
@@ -1447,19 +1450,32 @@ class Scheduler:
         except Exception:
             log.exception("Could not evaluate fireplaces")
             return set()
-        after = self._fireplaces.set_aside_rooms()
-        if not notes and before.keys() == after.keys():
+        after = {**self._fireplaces.set_aside_rooms(), **self._fireplaces.eased_rooms()}
+        if not notes and before == after:
             return set()
         rooms = {r.id: r for r in await db.get_all_rooms(self._db_conn)}
         for note in notes:
             f = note.fireplace
-            names = ", ".join(sorted(rooms[r].name for r in f.room_ids if r in rooms)) or "no rooms"
-            acting = f.control == "on"
+            smart = f.compensation == "smart"
+            warmed = (
+                [e.room_id for e in self._fireplaces.acting(f.id)] if smart else list(f.room_ids)
+            )
+            names = ", ".join(sorted(rooms[r].name for r in warmed if r in rooms)) or "no rooms"
+            # Smart with nothing learned yet changes nothing while it is lit.
+            acting = bool(warmed)
             hold_h = fireplace.SIGNAL_LOST_HOLD.total_seconds() / 3600
             message = {
                 # Only a fireplace with compensation on is followed while lit.
-                fireplace.LIT: f"{f.name} is lit; {names} set aside",
-                fireplace.COOLING: f"{f.name} is out; cooling down for {f.cooldown_min} min",
+                fireplace.LIT: (
+                    f"{f.name} is lit; still learning which rooms it warms"
+                    if smart and not acting
+                    else f"{f.name} is lit; {names} held back"
+                ),
+                fireplace.COOLING: (
+                    f"{f.name} is out; its rooms warm for a while longer"
+                    if smart
+                    else f"{f.name} is out; cooling down for {f.cooldown_min} min"
+                ),
                 fireplace.LOST: (
                     f"{f.name}: its signal stopped reporting while lit;"
                     f" treating it as lit for up to {hold_h:g} h"
@@ -1482,9 +1498,10 @@ class Scheduler:
                     else "info",
                     "fireplace",
                     message,
-                    {"fireplace": f.name, "event": note.kind, "control": f.control},
+                    {"fireplace": f.name, "event": note.kind, "control": f.compensation},
                 )
-        return {rooms[r].thermostat_entity_id for r in before.keys() ^ after.keys() if r in rooms}
+        changed = {r for r in before.keys() | after.keys() if before.get(r) != after.get(r)}
+        return {rooms[r].thermostat_entity_id for r in changed if r in rooms}
 
     async def refresh_fireplaces(self) -> None:
         """Re-evaluate fireplaces now and tick any zone whose rooms changed."""
@@ -1677,6 +1694,8 @@ class Scheduler:
         models = await room_model.fit_all(self._db_conn, now=datetime.now(UTC))
         # Stop Early to Avoid Overshoot reads the same history on the same beat.
         await stop_early.learn(self._db_conn, now=datetime.now(UTC))
+        # So does Smart Fireplace Compensation, from the models just fitted.
+        await fire_learning.learn(self._db_conn, now=datetime.now(UTC))
         fitted = sum(1 for m in models if m.fitted_at is not None)
         if self._event_logger is not None:
             await self._event_logger.log(

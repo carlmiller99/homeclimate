@@ -39,6 +39,7 @@ async def _add(client, house, **over) -> dict:
         "name": "Great Room Fireplace",
         "entity_id": RELAY,
         "room_ids": [house["great"], house["loft"]],
+        "control": "manual",
         **over,
     }
     resp = await client.post("/api/fireplaces", json=body)
@@ -65,7 +66,7 @@ async def test_none_by_default(client):
 
 async def test_a_new_fireplace_compensates(client, fake_ha, house):
     f = await _add(client, house)
-    assert f["control"] == "on" and f["cooldown_min"] == 60
+    assert f["control"] == "manual" and f["cooldown_min"] == 60
     assert f["room_ids"] == sorted([house["great"], house["loft"]])
     assert (f["state"], f["lit_since"], f["cooling_until"], f["setting_aside"]) == (
         "out",
@@ -82,7 +83,7 @@ async def test_a_new_fireplace_compensates(client, fake_ha, house):
 
 
 async def test_when_on_its_rooms_are_set_aside_through_the_cool_down(client, fake_ha, house):
-    f = await _add(client, house, control="on", cooldown_min=30)
+    f = await _add(client, house, control="manual", cooldown_min=30)
     scheduler = client.app["scheduler"]
     conn = await scheduler.get_db()
     monitor = scheduler.fireplaces
@@ -114,18 +115,18 @@ async def test_when_on_its_rooms_are_set_aside_through_the_cool_down(client, fak
 
 
 async def test_changes_are_logged_once_each(client, fake_ha, house):
-    await _add(client, house, control="on", cooldown_min=0)
+    await _add(client, house, control="manual", cooldown_min=0)
     await fake_ha.set_entity_state(RELAY, "on")
     await client.app["scheduler"]._evaluate_fireplaces()  # no change: no second line
     await fake_ha.set_entity_state(RELAY, "off")
     assert await _events(client) == [
         "Great Room Fireplace has cooled down; Great Room, Loft back to normal",
-        "Great Room Fireplace is lit; Great Room, Loft set aside",
+        "Great Room Fireplace is lit; Great Room, Loft held back",
     ]
 
 
 async def test_a_signal_lost_while_lit_keeps_the_rooms_set_aside_for_hours(client, fake_ha, house):
-    await _add(client, house, control="on", cooldown_min=0)
+    await _add(client, house, control="manual", cooldown_min=0)
     scheduler = client.app["scheduler"]
     conn = await scheduler.get_db()
     monitor = scheduler.fireplaces
@@ -160,7 +161,7 @@ async def test_a_signal_lost_while_lit_keeps_the_rooms_set_aside_for_hours(clien
 
 
 async def test_nothing_is_concluded_while_home_assistant_is_disconnected(client, fake_ha, house):
-    await _add(client, house, control="on", cooldown_min=60)
+    await _add(client, house, control="manual", cooldown_min=60)
     scheduler = client.app["scheduler"]
     scheduler._fireplaces = fireplace.FireplaceMonitor()  # as after a restart
     del fake_ha._state[RELAY]  # states not loaded yet
@@ -188,11 +189,11 @@ async def test_nothing_is_concluded_while_home_assistant_is_disconnected(client,
 
 
 async def test_a_burner_cycling_on_and_off_is_logged_as_one_fire(client, fake_ha, house):
-    await _add(client, house, control="on", cooldown_min=30)
+    await _add(client, house, control="manual", cooldown_min=30)
     for state in ("on", "off", "on", "off", "on", "off"):
         await fake_ha.set_entity_state(RELAY, state)
     assert await _events(client) == [
-        "Great Room Fireplace is lit; Great Room, Loft set aside",
+        "Great Room Fireplace is lit; Great Room, Loft held back",
         "Great Room Fireplace is out; cooling down for 30 min",
     ]
 
@@ -224,7 +225,7 @@ async def test_changing_the_rule_while_lit_applies_at_once(client, fake_ha, hous
     await fake_ha.set_entity_state(RELAY, "on")
     scheduler = client.app["scheduler"]
     assert scheduler._pause_for(T1)[1] == frozenset()
-    resp = await client.put(f"/api/fireplaces/{f['id']}", json={"control": "on"})
+    resp = await client.put(f"/api/fireplaces/{f['id']}", json={"control": "manual"})
     assert (await resp.json())["fireplaces"][0]["setting_aside"] is True
     assert scheduler._pause_for(T1)[1] == frozenset({house["great"], house["loft"]})
     # Sending the same entity again (as a whole-object client does) keeps the cool-down.
@@ -237,7 +238,7 @@ async def test_changing_the_rule_while_lit_applies_at_once(client, fake_ha, hous
 
 
 async def test_the_cool_down_survives_a_restart(client, fake_ha, house):
-    await _add(client, house, control="on", cooldown_min=60)
+    await _add(client, house, control="manual", cooldown_min=60)
     await fake_ha.set_entity_state(RELAY, "on")
     await fake_ha.set_entity_state(RELAY, "off")
     scheduler = client.app["scheduler"]
@@ -258,7 +259,7 @@ async def test_thermostat_style_signals_are_lit_only_while_heating():
 
 
 async def test_editing_and_removing(client, fake_ha, house):
-    f = await _add(client, house, control="on")
+    f = await _add(client, house, control="manual")
     await fake_ha.set_entity_state(RELAY, "on")
     url = f"/api/fireplaces/{f['id']}"
     resp = await client.put(url, json={"name": " Hearth ", "cooldown_min": 0, "control": "off"})
@@ -270,7 +271,7 @@ async def test_editing_and_removing(client, fake_ha, house):
     # A different signal forgets when the old one was last lit.
     fake_ha.seed_state("binary_sensor.flame", "off", {})
     resp = await client.put(
-        url, json={"entity_id": "binary_sensor.flame", "cooldown_min": 240, "control": "on"}
+        url, json={"entity_id": "binary_sensor.flame", "cooldown_min": 240, "control": "manual"}
     )
     got = (await resp.json())["fireplaces"][0]
     assert (got["entity_id"], got["state"]) == ("binary_sensor.flame", "out")
@@ -303,22 +304,20 @@ async def test_validation_uses_fixed_messages(client, house):
         ({"entity_id": "sensor.temp"}, fireplace.BAD_ENTITY),
         ({"entity_id": "switch."}, fireplace.BAD_ENTITY),
         ({"entity_id": 5}, fireplace.BAD_ENTITY),
-        ({"room_ids": []}, "Choose at least one room the fireplace warms"),
-        ({"room_ids": "all"}, "Choose at least one room the fireplace warms"),
-        ({"room_ids": [5]}, "Choose at least one room the fireplace warms"),
+        ({"room_ids": "all"}, fireplace.BAD_ROOMS),
+        ({"room_ids": [5]}, fireplace.BAD_ROOMS),
         ({"room_ids": ["nope"]}, "One of those rooms does not exist"),
         ({"cooldown_min": 241}, "Cool-down must be a whole number of minutes from 0 to 240"),
         ({"cooldown_min": True}, "Cool-down must be a whole number of minutes from 0 to 240"),
-        ({"control": "watch"}, "control must be off or on"),
+        ({"control": "watch"}, "control must be off, smart or manual"),
+        ({"control": "on"}, "control must be off, smart or manual"),
         ({"colour": "red"}, "Unknown fireplace field"),
     ):
         resp = await client.post("/api/fireplaces", json={**good, **patch})
         assert resp.status == 400, patch
         assert (await resp.json())["error"] == message
     resp = await client.post("/api/fireplaces", json={"name": "Hearth"})
-    assert (await resp.json())["error"] == (
-        "A fireplace needs a name, an entity and at least one room"
-    )
+    assert (await resp.json())["error"] == "A fireplace needs a name and an entity"
     assert (await client.post("/api/fireplaces", json=good)).status == 201
     resp = await client.post("/api/fireplaces", json={**good, "name": "hearth"})
     assert (await resp.json())["error"] == "Another fireplace already has that name"
@@ -357,7 +356,7 @@ async def test_readings_note_a_warm_fireplace(client, fake_ha, house):
 
 
 async def test_removing_a_lit_fireplace_frees_its_rooms(client, fake_ha, house):
-    f = await _add(client, house, control="on")
+    f = await _add(client, house, control="manual")
     await fake_ha.set_entity_state(RELAY, "on")
     assert client.app["scheduler"]._pause_for(T1)[1]
     await client.delete(f"/api/fireplaces/{f['id']}")
@@ -367,7 +366,7 @@ async def test_removing_a_lit_fireplace_frees_its_rooms(client, fake_ha, house):
 
 async def test_changes_apply_without_a_logger_or_a_running_engine(client, fake_ha, house):
     scheduler = client.app["scheduler"]
-    await _add(client, house, control="on")
+    await _add(client, house, control="manual")
     logger, engines = scheduler._event_logger, dict(scheduler._engines)
     scheduler._event_logger = None
     scheduler._engines.clear()
@@ -381,7 +380,7 @@ async def test_changes_apply_without_a_logger_or_a_running_engine(client, fake_h
 
 
 async def test_a_disconnect_while_lit_is_not_a_lost_signal(client, fake_ha, house):
-    f = await _add(client, house, control="on", cooldown_min=0)
+    f = await _add(client, house, control="manual", cooldown_min=0)
     scheduler = client.app["scheduler"]
     conn = await scheduler.get_db()
     monitor = scheduler.fireplaces
@@ -403,22 +402,176 @@ async def test_a_disconnect_while_lit_is_not_a_lost_signal(client, fake_ha, hous
 
 
 async def test_turning_a_fireplace_off_ends_what_was_being_reported(client, fake_ha, house):
-    f = await _add(client, house, control="on", cooldown_min=0)
+    f = await _add(client, house, control="manual", cooldown_min=0)
     url = f"/api/fireplaces/{f['id']}"
     await fake_ha.set_entity_state(RELAY, "on")
     await client.put(url, json={"control": "off"})
     await fake_ha.set_entity_state(RELAY, "off")
-    await client.put(url, json={"control": "on"})  # no stray "has cooled down"
+    await client.put(url, json={"control": "manual"})  # no stray "has cooled down"
     await fake_ha.set_entity_state(RELAY, "on")  # a new fire is announced
     assert await _events(client) == [
-        "Great Room Fireplace is lit; Great Room, Loft set aside",
-        "Great Room Fireplace is lit; Great Room, Loft set aside",
+        "Great Room Fireplace is lit; Great Room, Loft held back",
+        "Great Room Fireplace is lit; Great Room, Loft held back",
     ]
 
 
 async def test_a_fireplace_whose_rooms_are_all_gone_still_logs_sensibly(client, fake_ha, house):
-    await _add(client, house, control="on", room_ids=[house["loft"]])
+    await _add(client, house, control="manual", room_ids=[house["loft"]])
     await client.post("/api/rooms", json={"name": "Loft 2", "thermostat_entity_id": T2})
     await client.delete(f"/api/rooms/{house['loft']}")
     await fake_ha.set_entity_state(RELAY, "on")
-    assert await _events(client) == ["Great Room Fireplace is lit; no rooms set aside"]
+    assert await _events(client) == ["Great Room Fireplace is lit; no rooms held back"]
+
+
+# --- Smart Fireplace Compensation -------------------------------------------
+
+
+async def _learned(conn, fid: str, effects: list[tuple[str, float, int]], *, fires: int = 5):
+    """Store what Smart learned, and enough finished fires for it to act on."""
+    base = datetime.now(UTC) - timedelta(days=fires + 1)
+    for i in range(fires):
+        lit = base + timedelta(days=i)
+        await conn.execute(
+            "INSERT INTO fireplace_burns VALUES(?, ?, ?)",
+            (fid, int(lit.timestamp()), int((lit + timedelta(hours=2)).timestamp())),
+        )
+    await conn.executemany(
+        "INSERT INTO fireplace_effects VALUES(?,?,?,?,?,?,0)",
+        [(fid, room, fires, rise, 10, fade) for room, rise, fade in effects],
+    )
+    await conn.commit()
+
+
+async def test_a_new_fireplace_learns_by_itself(client, fake_ha, house):
+    f = await _add(client, house, control="smart", room_ids=[])
+    assert f["control"] == "smart" and f["room_ids"] == []
+    assert f["learning"] == {"fires": 0, "needed": 5, "learned": False}
+    assert f["effects"] == []
+    resp = await client.post("/api/fireplaces", json={"name": "Stove", "entity_id": "switch.stove"})
+    stove = next(x for x in (await resp.json())["fireplaces"] if x["name"] == "Stove")
+    assert stove["control"] == "smart"
+    # Until it has learned, a fire changes nothing, and the log says why.
+    await fake_ha.set_entity_state(RELAY, "on")
+    assert client.app["scheduler"]._pause_for(T1) == (False, frozenset())
+    assert "Great Room Fireplace is lit; still learning which rooms it warms" in await _events(
+        client
+    )
+
+
+async def test_every_fire_is_recorded(client, fake_ha, house):
+    f = await _add(client, house, control="off")
+    conn = await client.app["scheduler"].get_db()
+
+    async def burns():
+        async with conn.execute("SELECT lit_at, out_at FROM fireplace_burns") as cur:
+            return [tuple(r) for r in await cur.fetchall()]
+
+    await fake_ha.set_entity_state(RELAY, "on")
+    [(lit, out)] = await burns()
+    assert out is None
+    await client.app["scheduler"]._evaluate_fireplaces()  # still lit: the same fire
+    assert len(await burns()) == 1
+    await fake_ha.set_entity_state(RELAY, "off")
+    [(lit2, out)] = await burns()
+    assert lit2 == lit and out is not None
+    # A new signal is a new fireplace as far as its history goes.
+    await client.put(f"/api/fireplaces/{f['id']}", json={"entity_id": "switch.other"})
+    assert await burns() == []
+
+
+async def test_smart_holds_back_and_heats_less_what_it_learned(client, fake_ha, house):
+    f = await _add(client, house, control="smart", room_ids=[])
+    scheduler = client.app["scheduler"]
+    conn = await scheduler.get_db()
+    monitor = scheduler.fireplaces
+    await _learned(
+        conn,
+        f["id"],
+        [(house["great"], 2.0, 30), (house["kitchen"], 0.6, 90), (house["loft"], 0.1, 10)],
+    )
+    await fake_ha.set_entity_state(RELAY, "on")
+    assert scheduler._pause_for(T1)[1] == frozenset({house["great"]})
+    assert monitor.eased_rooms() == {house["kitchen"]: 0.6}
+    assert monitor.warmed_rooms() == {house["great"]: True, house["kitchen"]: True}
+    f = await _one(client)
+    assert f["learning"] == {"fires": 5, "needed": 5, "learned": True}
+    now = {e["room_id"]: (e["kind"], e["acting"], e["now"]) for e in f["effects"]}
+    assert now == {
+        house["great"]: ("held", True, "held"),
+        house["kitchen"]: ("less", True, "less"),
+        house["loft"]: (None, False, None),
+    }
+    assert f["setting_aside"] is False  # that flag is Manual's
+    assert await _events(client) == ["Great Room Fireplace is lit; Great Room, Kitchen held back"]
+
+    # A room heated less asks for a lower heating target; its cooling side stays.
+    from backend.engine.room_manager import get_active_rooms
+
+    await client.put(
+        f"/api/house/targets/room/{house['kitchen']}",
+        json={"house_heat_to": 70, "house_cool_to": 70},
+    )
+    kitchen = next(ar for ar in await get_active_rooms(conn, T1) if ar.room.id == house["kitchen"])
+    assert (kitchen.heat_to, kitchen.cool_to) == (69.4, 70)
+
+    # Out: each room stays warm for its own fade, the fireplace for the longest.
+    await fake_ha.set_entity_state(RELAY, "off")
+    status = monitor.statuses()[0]
+    assert status.state == "cooling"
+    out = status.fireplace.last_lit_at
+    assert status.cooling_until == out + timedelta(minutes=90)
+    assert "its rooms warm for a while longer" in " ".join(await _events(client))
+    await monitor.evaluate(conn, fake_ha.get_state, out + timedelta(minutes=31))
+    assert scheduler._pause_for(T1)[1] == frozenset()
+    assert monitor.eased_rooms() == {house["kitchen"]: 0.6}
+    await monitor.evaluate(conn, fake_ha.get_state, out + timedelta(minutes=91))
+    assert monitor.eased_rooms() == {}
+    assert monitor.statuses()[0].state == "out"
+
+
+async def test_turning_compensation_off_keeps_the_way_it_was_on(client, fake_ha, house):
+    f = await _add(client, house, control="smart", room_ids=[])
+    url = f"/api/fireplaces/{f['id']}"
+    assert (await (await client.put(url, json={"control": "off"})).json())["fireplaces"][0][
+        "control"
+    ] == "off"
+    conn = await client.app["scheduler"].get_db()
+    async with conn.execute("SELECT method FROM fireplaces") as cur:
+        assert (await cur.fetchone())["method"] == "smart"
+    await _learned(conn, f["id"], [(house["great"], 2.0, 30)])
+    await fake_ha.set_entity_state(RELAY, "on")
+    # Off: nothing is held back or heated less, and nothing is logged.
+    assert client.app["scheduler"]._pause_for(T1) == (False, frozenset())
+    assert client.app["scheduler"].fireplaces.eased_rooms() == {}
+    assert await _events(client) == []
+    # Removing it forgets its fires and what was learned.
+    await client.delete(url)
+    async with conn.execute("SELECT COUNT(*) FROM fireplace_burns") as cur:
+        assert (await cur.fetchone())[0] == 0
+    async with conn.execute("SELECT COUNT(*) FROM fireplace_effects") as cur:
+        assert (await cur.fetchone())[0] == 0
+
+
+async def test_a_lost_signal_keeps_smart_rooms_held(client, fake_ha, house):
+    f = await _add(client, house, control="smart", room_ids=[])
+    scheduler = client.app["scheduler"]
+    conn = await scheduler.get_db()
+    await _learned(conn, f["id"], [(house["great"], 2.0, 30)])
+    await fake_ha.set_entity_state(RELAY, "on")
+    await fake_ha.set_entity_state(RELAY, "unavailable")
+    status = scheduler.fireplaces.statuses()[0]
+    assert status.signal_lost is True
+    assert scheduler._pause_for(T1)[1] == frozenset({house["great"]})
+
+
+async def test_the_nightly_fit_learns_fires_too(client, monkeypatch):
+    scheduler = client.app["scheduler"]
+    called = []
+
+    async def learn(conn, *, now):
+        called.append(now)
+        return []
+
+    monkeypatch.setattr("backend.fire_learning.learn", learn)
+    await scheduler.fit_room_models_now()
+    assert len(called) == 1

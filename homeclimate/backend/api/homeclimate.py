@@ -17,6 +17,7 @@ from .. import (
     coasting,
     db,
     equipment_hint,
+    fire_learning,
     fireplace,
     forecast,
     forecast_bias,
@@ -1109,10 +1110,20 @@ async def _fireplaces_snapshot(request: web.Request, *, refresh: bool = False) -
         await scheduler.refresh_fireplaces()
     # Configuration straight from the database, so an edit elsewhere (a deleted
     # room) shows at once; live state from the monitor's last evaluation.
-    live = {s.fireplace.id: s for s in scheduler.fireplaces.statuses()}
+    monitor = scheduler.fireplaces
+    live = {s.fireplace.id: s for s in monitor.statuses()}
+    conn = await get_conn(request)
+    now = datetime.now(tz.UTC)
+    effects = await fire_learning.load(conn)
+    counts = await fire_learning.fire_counts(conn, now=now)
+    held = monitor.set_aside_rooms()
+    eased = monitor.eased_rooms()
     out = []
-    for f in await fireplace.list_fireplaces(await get_conn(request)):
+    for f in await fireplace.list_fireplaces(conn):
         status = live.get(f.id)
+        fires = counts.get(f.id, 0)
+        acting = {e.room_id for e in fire_learning.learned(effects.get(f.id, []), fires)}
+        warm = bool(status and status.warm) and f.compensation == "smart"
         out.append(
             {
                 "id": f.id,
@@ -1120,7 +1131,31 @@ async def _fireplaces_snapshot(request: web.Request, *, refresh: bool = False) -
                 "entity_id": f.entity_id,
                 "room_ids": list(f.room_ids),
                 "cooldown_min": f.cooldown_min,
-                "control": f.control,
+                "control": f.compensation,
+                "learning": {
+                    "fires": fires,
+                    "needed": fire_learning.MIN_FIRES,
+                    "learned": fires >= fire_learning.MIN_FIRES,
+                },
+                "effects": [
+                    {
+                        "room_id": e.room_id,
+                        "fires": e.fires,
+                        "rise": e.rise,
+                        "lag_min": e.lag_min,
+                        "fade_min": e.fade_min,
+                        "kind": e.kind,
+                        "acting": e.room_id in acting,
+                        "now": (
+                            "held"
+                            if warm and e.room_id in acting and e.room_id in held
+                            else "less"
+                            if warm and e.room_id in acting and e.room_id in eased
+                            else None
+                        ),
+                    }
+                    for e in effects.get(f.id, [])
+                ],
                 "state": status.state if status else fireplace.OUT,
                 "lit_since": _iso(status.lit_since) if status else None,
                 "cooling_until": _iso(status.cooling_until) if status else None,

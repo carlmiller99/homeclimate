@@ -22,6 +22,16 @@ vi.mock("./zonesApi", async (orig) => ({
   getBuildings: vi.fn().mockResolvedValue([]),
 }));
 
+/** The app open on Settings → General, where the system switch and theme are. */
+const renderGeneral = () =>
+  render(
+    <MemoryRouter initialEntries={["/settings"]}>
+      <App />
+    </MemoryRouter>
+  );
+const confirmIn = (name: string) =>
+  fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name }));
+
 describe("App Root", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -85,71 +95,58 @@ describe("App Root", () => {
   it("memoizes the unit context so a system toggle does not rebuild it (Issue #293)", async () => {
     vi.mocked(api.setSystemEnabled).mockResolvedValue({ enabled: false });
     const buildSpy = vi.spyOn(contexts, "buildUnitContext");
-    render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>
-    );
-    await screen.findByLabelText(/Settings/i);
+    renderGeneral();
+    const off = await screen.findByRole("button", { name: "Turn System Off" });
     // Sanity: the spy actually captures AppRoot's calls.
     await waitFor(() => expect(buildSpy).toHaveBeenCalled());
     const before = buildSpy.mock.calls.length;
 
     // Toggle System Off — re-renders AppRoot (toggling, then enabled) but leaves
     // the unit unchanged. The memoized context must NOT be rebuilt.
-    fireEvent.click(screen.getByLabelText(/Settings/i));
-    fireEvent.click(await screen.findByText(/System On/i));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+    fireEvent.click(off);
+    confirmIn("Turn System Off");
     await waitFor(() => expect(api.setSystemEnabled).toHaveBeenCalled());
-    // Re-open the menu to confirm the toggle settled (forces the post-toggle
-    // re-renders to have flushed).
-    fireEvent.click(screen.getByLabelText(/Settings/i));
-    expect(await screen.findByText(/System Off/i)).toBeInTheDocument();
+    // The switch settles on its new state.
+    expect(await screen.findByRole("button", { name: "Turn System On" })).toBeInTheDocument();
 
     expect(buildSpy.mock.calls.length).toBe(before);
     buildSpy.mockRestore();
   });
 
-  it("toggles system status via dropdown and confirmation", async () => {
+  it("turns the system off from Settings, after a confirmation", async () => {
     vi.mocked(api.setSystemEnabled).mockResolvedValue({ enabled: false });
-    render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>
-    );
-
-    // Open settings dropdown
-    const gearBtn = await screen.findByLabelText(/Settings/i);
-    fireEvent.click(gearBtn);
-
-    // Click the system item in the dropdown
-    const systemItem = await screen.findByText(/System On/i);
-    fireEvent.click(systemItem);
-
-    // Confirmation dialog appears
-    expect(await screen.findByText(/Turn off system\?/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
-
+    renderGeneral();
+    expect(
+      await screen.findByText("On: HomeClimate controls every thermostat and vent.")
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    expect(await screen.findByText("Turn the system off?")).toBeInTheDocument();
+    confirmIn("Turn System Off");
     await waitFor(() => {
       expect(api.setSystemEnabled).toHaveBeenCalledWith(false);
     });
+    expect(
+      await screen.findByText("Off: HomeClimate controls nothing until you turn it on.")
+    ).toBeInTheDocument();
+    // And back on.
+    vi.mocked(api.setSystemEnabled).mockResolvedValue({ enabled: true });
+    fireEvent.click(screen.getByRole("button", { name: "Turn System On" }));
+    expect(await screen.findByText("Turn the system on?")).toBeInTheDocument();
+    confirmIn("Turn System On");
+    await waitFor(() => expect(api.setSystemEnabled).toHaveBeenLastCalledWith(true));
+  });
 
-    // Re-open dropdown to confirm state updated
-    fireEvent.click(gearBtn);
-    expect(await screen.findByText(/System Off/i)).toBeInTheDocument();
+  it("has no gear menu: the links are the whole header", async () => {
+    renderApp();
+    await screen.findByText(/Dashboard/i, { selector: ".page-title" });
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
   });
 
   it("cancels system toggle when cancel is clicked", async () => {
-    render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>
-    );
+    renderGeneral();
 
-    const gearBtn = await screen.findByLabelText(/Settings/i);
-    fireEvent.click(gearBtn);
-    fireEvent.click(await screen.findByText(/System On/i));
-    expect(await screen.findByText(/Turn off system\?/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    expect(await screen.findByText("Turn the system off?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Cancel/i }));
 
     expect(api.setSystemEnabled).not.toHaveBeenCalled();
@@ -162,11 +159,6 @@ describe("App Root", () => {
         <App />
       </MemoryRouter>
     );
-
-    // The gear menu no longer carries the switch.
-    fireEvent.click(await screen.findByLabelText("Settings"));
-    expect(await screen.findByText(/System On/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Dev O(n|ff)/)).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Turn On Dev Mode" }));
     await waitFor(() => expect(api.setDevModeApi).toHaveBeenCalledWith(true));
@@ -238,29 +230,21 @@ describe("App Root", () => {
     });
   });
 
-  it("cycles the theme via the settings dropdown and persists each step", async () => {
+  it("chooses the theme in Settings and persists each choice", async () => {
     vi.mocked(api.setThemeApi).mockImplementation(async (theme) => ({ theme }));
-    render(
-      <MemoryRouter>
-        <App />
-      </MemoryRouter>
-    );
-
-    const gearBtn = await screen.findByLabelText(/Settings/i);
-    fireEvent.click(gearBtn);
-
-    // The theme item keeps the menu open (its label shows the new state), so
-    // the cycle can be clicked through without reopening the dropdown.
+    renderGeneral();
+    const theme = await screen.findByRole("radiogroup", { name: "Theme" });
     // Default is System (no data-theme attribute → prefers-color-scheme rules).
-    fireEvent.click(await screen.findByText(/Theme: System/i));
+    expect(within(theme).getByRole("radio", { name: "System" })).toBeChecked();
+    fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
     await waitFor(() => expect(api.setThemeApi).toHaveBeenCalledWith("light"));
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
-    fireEvent.click(await screen.findByText(/Theme: Light/i));
+    fireEvent.click(within(theme).getByRole("radio", { name: "Dark" }));
     await waitFor(() => expect(api.setThemeApi).toHaveBeenCalledWith("dark"));
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 
-    fireEvent.click(await screen.findByText(/Theme: Dark/i));
+    fireEvent.click(within(theme).getByRole("radio", { name: "System" }));
     await waitFor(() => expect(api.setThemeApi).toHaveBeenCalledWith("system"));
     // System clears the attribute so the OS preference takes over again.
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
@@ -302,8 +286,8 @@ describe("App Root", () => {
       callbacks.push(cb as (typeof callbacks)[number]);
       return () => {};
     });
-    renderApp();
-    const gearBtn = await screen.findByLabelText(/Settings/i);
+    renderGeneral();
+    await screen.findByRole("button", { name: "Turn System Off" });
 
     const push = (type: string, data: Record<string, unknown>) =>
       callbacks.forEach((cb) => cb({ type, data }));
@@ -315,10 +299,9 @@ describe("App Root", () => {
     push("theme_changed", { theme: "dark" });
 
     // Dev mode on → the Dev Mode nav link appears without any local toggle.
-    expect(await screen.findByText(/Dev Mode/i)).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Dev Mode On" })).toBeInTheDocument();
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
-    fireEvent.click(gearBtn);
-    expect(await screen.findByText(/System Off/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Turn System On" })).toBeInTheDocument();
   });
 
   // --- Vacation / Eco Suspend banners stay in step (#678) ---
@@ -425,25 +408,17 @@ describe("App Root", () => {
     expect(await screen.findByTestId("eco-suspend-banner")).toBeInTheDocument();
   });
 
-  it("closes the settings dropdown on an outside click", async () => {
-    renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    expect(await screen.findByText(/System On/i)).toBeInTheDocument();
-    fireEvent.mouseDown(document.body);
-    await waitFor(() => expect(screen.queryByText(/System On/i)).not.toBeInTheDocument());
-  });
-
-  it("navigates to the self-hosted API docs from the dropdown", async () => {
-    renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    fireEvent.click(await screen.findByText(/API Docs/i));
-    // The click handler bypasses the router and does a full navigation.
-    expect((window.location as { href?: string }).href).toBe("api/docs/");
+  it("links to the self-hosted API docs from Settings", async () => {
+    renderGeneral();
+    expect(await screen.findByRole("link", { name: "Open API Docs" })).toHaveAttribute(
+      "href",
+      "api/docs/"
+    );
   });
 
   it("opens and closes the mobile menu via the hamburger", async () => {
     const { container } = renderApp();
-    await screen.findByLabelText(/Settings/i);
+    await screen.findByLabelText(/Toggle menu/i);
     fireEvent.click(screen.getByLabelText(/Toggle menu/i));
     const mobileMenu = container.querySelector(".nav-mobile-menu");
     expect(mobileMenu).not.toBeNull();
@@ -459,10 +434,9 @@ describe("App Root", () => {
       authenticated: true,
       method: "ingress",
     });
-    renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    expect(await screen.findByText(/Signed in via Home Assistant/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Log out/i)).not.toBeInTheDocument();
+    renderGeneral();
+    expect(await screen.findByText("Through Home Assistant.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Log Out" })).not.toBeInTheDocument();
   });
 
   it("shows the login screen when require_auth is on and not authenticated", async () => {
@@ -474,7 +448,7 @@ describe("App Root", () => {
     renderApp();
     expect(await screen.findByRole("button", { name: /Sign in/i })).toBeInTheDocument();
     // The app itself (nav) is not rendered behind the gate.
-    expect(screen.queryByLabelText(/Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Toggle menu/i)).not.toBeInTheDocument();
   });
 
   it("renders the app (not login) for an authenticated ingress caller", async () => {
@@ -495,9 +469,9 @@ describe("App Root", () => {
       method: "session",
     });
     vi.mocked(api.logout).mockResolvedValue({ ok: true });
-    renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    fireEvent.click(await screen.findByText(/Log out/i));
+    renderGeneral();
+    expect(await screen.findByText("Directly, with a password.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Log Out" }));
     await waitFor(() => expect(api.logout).toHaveBeenCalled());
   });
 

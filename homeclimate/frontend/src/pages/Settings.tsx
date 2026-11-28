@@ -3,6 +3,7 @@ import NotificationsSection from "./NotificationsSection";
 import { useSearchParams } from "react-router";
 import { downloadBackup, restoreBackup } from "../api";
 import { useAuth, useTimeZone } from "../contexts";
+import GeneralSettings from "../components/GeneralSettings";
 import McpServerCard from "../components/McpServerCard";
 import McpTokensCard from "../components/McpTokensCard";
 import MqttBridgeCard from "../components/MqttBridgeCard";
@@ -171,6 +172,7 @@ export default function Settings() {
   } else {
     body = (
       <>
+        <GeneralSettings />
         <TimeZoneCard />
         <BackupRestoreCard />
       </>
@@ -180,7 +182,7 @@ export default function Settings() {
   return (
     <SectionLayout
       title="Settings"
-      subtitle="The house time zone, sensors used everywhere, integrations, logs, and Dev Mode."
+      subtitle="The system switch, theme, time zone, sensors, integrations, logs and Dev Mode."
       basePath="/settings"
       sections={SETTINGS_SECTIONS}
       current={section}

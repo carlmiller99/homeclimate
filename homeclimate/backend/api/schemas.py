@@ -1130,13 +1130,45 @@ class HouseSchema(HouseBandSchema):
 class FireplaceWriteSchema(Schema):
     name = fields.Str()
     entity_id = fields.Str(metadata={"description": "The entity that is on while the fire is lit"})
-    room_ids = fields.List(fields.Str(), metadata={"description": "Every room the fire warms"})
-    cooldown_min = fields.Int(metadata={"description": "0 to 240"})
-    control = fields.Str(metadata={"description": "Fireplace Compensation: off or on"})
+    room_ids = fields.List(
+        fields.Str(), metadata={"description": "Manual: every room the fire warms"}
+    )
+    cooldown_min = fields.Int(
+        metadata={
+            "description": "Manual: minutes its rooms stay held back after it goes out, 0 to 240"
+        }
+    )
+    control = fields.Str(
+        metadata={"description": "Fireplace Compensation: off, smart (learned) or manual"}
+    )
+
+
+class FireplaceLearningSchema(Schema):
+    fires = fields.Int(metadata={"description": "Fires of an hour or more to learn from"})
+    needed = fields.Int(metadata={"description": "Fires needed before Smart acts"})
+    learned = fields.Bool()
+
+
+class FireplaceEffectSchema(Schema):
+    room_id = fields.Str()
+    fires = fields.Int(metadata={"description": "Fires this room was measured in"})
+    rise = fields.Float(metadata={"description": "°F an hour the fire warms the room (a delta)"})
+    lag_min = fields.Int(metadata={"description": "Minutes after lighting before it is felt"})
+    fade_min = fields.Int(metadata={"description": "Minutes the warmth lasts once it is out"})
+    kind = fields.Str(
+        allow_none=True,
+        metadata={"description": "held (stops asking for heat), less (heated less) or null"},
+    )
+    acting = fields.Bool(metadata={"description": "Smart acts on this room"})
+    now = fields.Str(
+        allow_none=True, metadata={"description": "held or less while the fire warms it; null"}
+    )
 
 
 class FireplaceSchema(FireplaceWriteSchema):
     id = fields.Str()
+    learning = fields.Nested(FireplaceLearningSchema)
+    effects = fields.List(fields.Nested(FireplaceEffectSchema))
     state = fields.Str(metadata={"description": "lit, cooling, out or unknown"})
     lit_since = fields.Str(allow_none=True)
     cooling_until = fields.Str(allow_none=True)

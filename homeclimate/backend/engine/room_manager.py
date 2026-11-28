@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 
 import aiosqlite
@@ -56,6 +56,33 @@ class ActiveRoom:
     cool_to: float | None = None
 
 
+# Rooms a lit fireplace warms a little, and how far their heating target is
+# lowered while it does (Smart Fireplace Compensation). Set by the scheduler.
+_fire_easing: Callable[[], dict[str, float]] | None = None
+
+
+def set_fire_easing(provider: Callable[[], dict[str, float]] | None) -> None:
+    global _fire_easing
+    _fire_easing = provider
+
+
+def _ease_for_fire(ar: ActiveRoom) -> ActiveRoom:
+    """Heat a room a lit fire is warming a little to a lower target.
+
+    Only heating is eased: a single target becomes a band with the cooling
+    side where it was. A hold is left alone; it is what was asked for.
+    """
+    if _fire_easing is None or ar.source in ("idle", "override"):
+        return ar
+    ease = _fire_easing().get(ar.room.id, 0.0)
+    if ease <= 0:
+        return ar
+    heat = ar.heat_to if ar.heat_to is not None else ar.target_temp
+    cool = ar.cool_to if ar.cool_to is not None else ar.target_temp
+    lowered = heat - ease
+    return replace(ar, target_temp=lowered, heat_to=lowered, cool_to=cool)
+
+
 async def get_active_rooms(
     conn: aiosqlite.Connection,
     thermostat_entity_id: str,
@@ -81,6 +108,17 @@ async def get_active_rooms(
 
 
 async def _resolve_room(
+    conn: aiosqlite.Connection,
+    room: Room,
+    schedules: list[Schedule],
+    now: datetime,
+    the_house: house.House | None = None,
+) -> ActiveRoom:
+    """What a room is following right now, eased for a fire that warms it."""
+    return _ease_for_fire(await _follows(conn, room, schedules, now, the_house))
+
+
+async def _follows(
     conn: aiosqlite.Connection,
     room: Room,
     schedules: list[Schedule],

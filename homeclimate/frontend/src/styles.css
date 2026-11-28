@@ -205,10 +205,12 @@ body {
 }
 
 /* Right side: toggle + hamburger */
+/* The links sit at the right, after the brand. */
 .nav-right {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  margin-left: auto;
 }
 
 /* Desktop nav links */
@@ -439,78 +441,32 @@ body {
   color: var(--orange-text) !important;
 }
 
-/* ── Settings gear dropdown ── */
-.settings-dropdown {
-  position: relative;
-}
-.settings-gear-btn {
+/* ── Settings → General: one setting per row ── */
+.general-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  background: none;
-  border: 1.5px solid var(--gray-200);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 1rem;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-  padding: 0;
-}
-.settings-gear-btn:hover {
-  background: var(--gray-100);
-  border-color: var(--gray-400);
-}
-.settings-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  background: var(--surface);
-  border: 1px solid var(--gray-200);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-md);
-  min-width: 170px;
-  z-index: 150;
-  display: flex;
-  flex-direction: column;
-  padding: 0.35rem;
-  gap: 0.15rem;
-}
-.settings-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  border-radius: 6px;
-  border: none;
-  background: none;
-  color: var(--gray-700);
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  text-decoration: none;
-  transition:
-    background 0.12s,
-    color 0.12s;
-  white-space: nowrap;
-}
-.settings-menu-item:hover {
-  background: var(--gray-100);
-  color: var(--gray-900);
-}
-/* Read-only auth status line in the settings menu (#373). */
-.settings-menu-status {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  margin-top: 0.15rem;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  padding: 1rem 0;
   border-top: 1px solid var(--gray-200);
-  color: var(--gray-600);
-  font-size: 0.8rem;
-  white-space: nowrap;
+}
+.general-row:first-child {
+  border-top: 0;
+  padding-top: 0.25rem;
+}
+.general-row:last-of-type {
+  padding-bottom: 0.25rem;
+}
+.general-row-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.general-row-text .field-help {
+  margin: 0.2rem 0 0;
+}
+.general-row-title {
+  font-weight: 700;
 }
 
 /* ── Login screen (#373 direct-port auth) ── */
