@@ -345,3 +345,46 @@ def test_a_jump_no_room_could_make_is_dropped():
     samples[6] = learning.RoomSample(**{**glitch.__dict__, "room_temp": glitch.room_temp + 30})
     kept = rm.windows_from(samples)
     assert len(kept) < 48 - 1 and all(abs(w.rate) <= rm.MAX_RATE_F_PER_H for w in kept)
+
+
+def test_hours_a_fire_may_have_warmed_the_room_are_marked():
+    samples = _house(1)
+    start = int(samples[0].ts.timestamp())
+    fires = [(start + 3600, start + 7200)]
+    marked = rm._mark_fires(samples, fires)
+    flagged = [s for s in marked if s.fireplace]
+    assert flagged and all(start + 3600 <= s.ts.timestamp() < start + 7200 for s in flagged)
+    assert rm._mark_fires(samples, []) is samples
+    # Already marked readings are kept as they are.
+    again = rm._mark_fires(marked, fires)
+    assert [s.fireplace for s in again] == [s.fireplace for s in marked]
+
+
+@pytest.mark.asyncio
+async def test_every_fire_is_left_out_of_every_room():
+    from .test_heat_pump import _conn
+
+    conn = await _conn()
+    now = NOW
+    await conn.execute(
+        "INSERT INTO fireplace_burns VALUES('f', ?, ?)",
+        (
+            int((now - timedelta(days=2)).timestamp()),
+            int((now - timedelta(days=2, hours=-2)).timestamp()),
+        ),
+    )
+    await conn.execute(
+        "INSERT INTO fireplace_burns VALUES('f', ?, NULL)",
+        (int((now - timedelta(hours=1)).timestamp()),),
+    )
+    await conn.execute(
+        "INSERT INTO fireplace_burns VALUES('f', ?, ?)",
+        (int((now - timedelta(days=90)).timestamp()), int((now - timedelta(days=89)).timestamp())),
+    )
+    await conn.commit()
+    spans = await rm._fire_spans(conn, now - timedelta(days=30))
+    assert len(spans) == 2
+    lit, end = spans[0]
+    assert end - lit == 2 * 3600 + 4 * 3600
+    assert spans[1][1] > 1 << 61
+    await conn.close()
