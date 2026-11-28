@@ -205,10 +205,12 @@ body {
 }
 
 /* Right side: toggle + hamburger */
+/* The links sit at the right, after the brand. */
 .nav-right {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  margin-left: auto;
 }
 
 /* Desktop nav links */
@@ -439,78 +441,32 @@ body {
   color: var(--orange-text) !important;
 }
 
-/* ── Settings gear dropdown ── */
-.settings-dropdown {
-  position: relative;
-}
-.settings-gear-btn {
+/* ── Settings → General: one setting per row ── */
+.general-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  background: none;
-  border: 1.5px solid var(--gray-200);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 1rem;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-  padding: 0;
-}
-.settings-gear-btn:hover {
-  background: var(--gray-100);
-  border-color: var(--gray-400);
-}
-.settings-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  background: var(--surface);
-  border: 1px solid var(--gray-200);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-md);
-  min-width: 170px;
-  z-index: 150;
-  display: flex;
-  flex-direction: column;
-  padding: 0.35rem;
-  gap: 0.15rem;
-}
-.settings-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  border-radius: 6px;
-  border: none;
-  background: none;
-  color: var(--gray-700);
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  text-decoration: none;
-  transition:
-    background 0.12s,
-    color 0.12s;
-  white-space: nowrap;
-}
-.settings-menu-item:hover {
-  background: var(--gray-100);
-  color: var(--gray-900);
-}
-/* Read-only auth status line in the settings menu (#373). */
-.settings-menu-status {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.75rem;
-  margin-top: 0.15rem;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  padding: 1rem 0;
   border-top: 1px solid var(--gray-200);
-  color: var(--gray-600);
-  font-size: 0.8rem;
-  white-space: nowrap;
+}
+.general-row:first-child {
+  border-top: 0;
+  padding-top: 0.25rem;
+}
+.general-row:last-of-type {
+  padding-bottom: 0.25rem;
+}
+.general-row-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.general-row-text .field-help {
+  margin: 0.2rem 0 0;
+}
+.general-row-title {
+  font-weight: 700;
 }
 
 /* ── Login screen (#373 direct-port auth) ── */
@@ -3470,54 +3426,217 @@ button.sc-nav-item {
   border-top: 0;
 }
 
-/* Smart Control → Fireplace */
-.fireplace-card {
-  border-top: 1px solid var(--border);
-  padding: 1rem 0;
+/* Smart Control → Fireplace: the section heading on the page, then one card
+   per fireplace, its parts under rules. */
+.sc-section.fp-page {
+  background: none;
+  padding: 0;
+}
+.fp-card {
+  margin-bottom: 1rem;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  align-items: flex-start;
 }
-.fireplace-head {
+.fp-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 1rem;
-  width: 100%;
-  align-items: baseline;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding-bottom: 0.85rem;
 }
-.fireplace-state {
-  font-size: 0.875rem;
-  font-weight: 500;
+.fp-head .field-help {
+  margin: 0.2rem 0 0;
+}
+.fp-name {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.fp-head-right {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+.fp-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   color: var(--gray-600);
+  font-size: 0.9rem;
   white-space: nowrap;
 }
-.fireplace-state.fireplace-lit,
-.fireplace-state.fireplace-cooling {
-  color: var(--state-paused-text);
+.fp-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--gray-400);
+  flex: none;
+}
+.fp-dot.lit {
+  background: #ff9f43;
+  box-shadow:
+    0 0 0 3px rgba(255, 159, 67, 0.18),
+    0 0 10px rgba(255, 159, 67, 0.7);
+}
+.fp-section {
+  border-top: 1px solid var(--border);
+  padding: 1.1rem 0;
+}
+.fp-section:last-child {
+  padding-bottom: 0.25rem;
+}
+.fp-section > .field-help {
+  margin: 0.2rem 0 0;
+  max-width: 60ch;
+}
+.fp-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.fp-section-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.fp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+}
+.fp-row-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.fp-row-text .field-help {
+  margin: 0.2rem 0 0;
+  max-width: 60ch;
+}
+.fp-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gray-600);
+  background: var(--gray-100);
+  border-radius: 999px;
+  padding: 0.15rem 0.65rem;
+}
+.fp-progress {
+  height: 6px;
+  max-width: 20rem;
+  margin-top: 0.75rem;
+  border-radius: 999px;
+  background: var(--gray-200);
+  overflow: hidden;
+}
+.fp-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+}
+.fp-table-wrap {
+  overflow-x: auto;
+  margin-top: 0.75rem;
+}
+.fp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+.fp-table th {
+  background: transparent;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.fp-table th,
+.fp-table td {
+  text-align: left;
+  padding: 0.6rem 0.75rem 0.6rem 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  font-weight: 400;
+  color: inherit;
+  white-space: nowrap;
+}
+.fp-table thead th {
+  border-top: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--gray-600);
+  padding-top: 0;
+}
+.fp-table tbody th {
+  font-weight: 600;
+}
+.fp-table td {
+  font-variant-numeric: tabular-nums;
+}
+.fp-now {
+  color: var(--gray-600);
+}
+.fp-others {
+  margin-top: 0.75rem;
+  font-size: 0.88rem;
+  color: var(--gray-600);
+}
+.fp-others summary {
+  cursor: pointer;
+}
+.fp-others .field-help {
+  margin: 0.4rem 0 0;
+}
+.fp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.fp-chip {
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.9rem;
+  min-height: 40px;
+  padding: 0 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--gray-200);
+  background: transparent;
+  color: var(--gray-600);
+  cursor: pointer;
+}
+.fp-chip[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+.fp-chip:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.fp-chip:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.fp-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.fp-editor-buttons {
+  display: flex;
+  gap: 0.6rem;
+}
+.fp-remove {
+  color: var(--red);
 }
 .fireplace-note {
-  margin: 0;
+  margin: 0 0 0.75rem;
   font-size: 0.875rem;
   color: var(--state-paused-text);
-}
-.fireplace-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem 2rem;
-}
-.fireplace-rooms {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1.25rem;
-}
-.fireplace-rooms legend {
-  padding: 0;
-  margin-bottom: 0.35rem;
-  width: 100%;
 }
 
 /* Dashboard → House band */

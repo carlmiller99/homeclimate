@@ -77,7 +77,7 @@ A side menu of sections:
 - **Logs** — the live feed, cycle history and log retention.
 - **Dev Mode** — the Dev Mode switch and its action log. See [System modes](./system-modes.md).
 
-The gear menu at the top right keeps the System On/Off switch, the theme, the API docs link and Log out.
+The menu sits at the top right. The System On/Off switch, the theme, the API docs and Log out are in **Settings → General**.
 
 ## Old links
 

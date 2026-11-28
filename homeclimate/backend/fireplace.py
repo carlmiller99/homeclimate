@@ -7,10 +7,19 @@ warms can be set aside: they stop calling for heating or cooling, so the heat
 of the fire can neither satisfy nor confuse the system. Per-room safety limits
 still apply to a room that is set aside.
 
-Each fireplace has Fireplace Compensation, on or off:
+Each fireplace has Fireplace Compensation, Off, Smart or Manual (stored as
+``control`` off/on plus ``method`` smart/manual):
 
 - ``off``: ignored.
-- ``on``: its rooms are set aside while it is lit or cooling down.
+- ``manual``: the chosen rooms are set aside while it is lit and for its
+  cool-down.
+- ``smart``: what ``backend/fire_learning.py`` learned decides. A room the
+  fire warms a lot is set aside while it burns and for that room's own fade; a
+  room it warms a little is heated less (its heating target lowered). Nothing
+  is done until enough fires have been learned from.
+
+Every fire is recorded in ``fireplace_burns``, whatever the setting, so Smart
+has something to learn from when it is chosen.
 
 (A third level, ``watch``, was removed in 0.5.25: Developer Mode does the
 watching. Stored ``watch`` rows were moved to ``off``.)
@@ -26,10 +35,11 @@ from typing import Any
 
 import aiosqlite
 
-from . import db
+from . import db, fire_learning
 from .user_errors import UserError, fixed
 
-CONTROLS = ("off", "on")
+# What the API takes and gives; stored as control off/on plus method.
+CONTROLS = ("off", "smart", "manual")
 # Entity kinds that can say "the fire is lit".
 SIGNAL_DOMAINS = ("switch", "binary_sensor", "input_boolean", "light", "fan", "climate")
 COOLDOWN_MIN, COOLDOWN_MAX, COOLDOWN_DEFAULT = 0, 240, 60
@@ -42,6 +52,8 @@ SIGNAL_LOST_HOLD = timedelta(hours=3)
 # A fire "lit" this long is more likely a signal left on; say so once.
 LONG_BURN = timedelta(hours=12)
 LOST, LONG = "signal_lost", "long_burn"
+# Lit again this soon after going out: the same fire (a burner cycling).
+RELIGHT = timedelta(minutes=30)
 
 
 class FireplaceError(UserError):
@@ -54,12 +66,12 @@ BAD_ENTITY = fixed(
     "Choose a switch, binary_sensor, input_boolean, light, fan or climate entity"
     " that is on while the fire is lit"
 )
-BAD_ROOMS = fixed("Choose at least one room the fireplace warms")
+BAD_ROOMS = fixed("room_ids must be a list of room ids")
 ROOM_UNKNOWN = fixed("One of those rooms does not exist")
 BAD_COOLDOWN = fixed("Cool-down must be a whole number of minutes from 0 to 240")
-BAD_CONTROL = fixed("control must be off or on")
+BAD_CONTROL = fixed("control must be off, smart or manual")
 UNKNOWN_FIELD = fixed("Unknown fireplace field")
-NAME_AND_ENTITY_NEEDED = fixed("A fireplace needs a name, an entity and at least one room")
+NAME_AND_ENTITY_NEEDED = fixed("A fireplace needs a name and an entity")
 
 
 def is_lit(state: dict | None) -> bool | None:
@@ -87,6 +99,12 @@ class Fireplace:
     room_ids: tuple[str, ...]
     last_lit_at: datetime | None
     out_seen: bool = True
+    method: str = "manual"
+
+    @property
+    def compensation(self) -> str:
+        """ "off", "smart" or "manual": what the API calls ``control``."""
+        return "off" if self.control == "off" else self.method
 
 
 async def list_fireplaces(conn: aiosqlite.Connection) -> list[Fireplace]:
@@ -111,6 +129,7 @@ async def list_fireplaces(conn: aiosqlite.Connection) -> list[Fireplace]:
                     else datetime.fromtimestamp(r["last_lit_at"], UTC)
                 ),
                 out_seen=bool(r["out_seen"]),
+                method=r["method"],
             )
             for r in await cur.fetchall()
         ]
@@ -138,11 +157,7 @@ async def _parse(
                 raise FireplaceError(BAD_ENTITY)
             out["entity_id"] = value
         elif key == "room_ids":
-            if (
-                not isinstance(value, list)
-                or not value
-                or not all(isinstance(v, str) for v in value)
-            ):
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise FireplaceError(BAD_ROOMS)
             known = {r.id for r in await db.get_all_rooms(conn)}
             if not set(value) <= known:
@@ -159,7 +174,10 @@ async def _parse(
         elif key == "control":
             if value not in CONTROLS:
                 raise FireplaceError(BAD_CONTROL)
-            out["control"] = value
+            out["control"] = "off" if value == "off" else "on"
+            if value != "off":
+                # Off keeps the method, so turning it back on returns to it.
+                out["method"] = value
         else:
             raise FireplaceError(UNKNOWN_FIELD)
     return out
@@ -175,20 +193,23 @@ async def _set_rooms(conn: aiosqlite.Connection, fireplace_id: str, room_ids: li
 
 async def create(conn: aiosqlite.Connection, body: dict[str, Any]) -> str:
     parsed = await _parse(conn, body, fireplace_id=None)
-    if not {"name", "entity_id", "room_ids"} <= set(parsed):
+    if not {"name", "entity_id"} <= set(parsed):
         raise FireplaceError(NAME_AND_ENTITY_NEEDED)
     fireplace_id = str(uuid.uuid4())
+    # A new fireplace learns by itself unless told otherwise.
     await conn.execute(
-        "INSERT INTO fireplaces(id, name, entity_id, cooldown_min, control) VALUES(?,?,?,?,?)",
+        "INSERT INTO fireplaces(id, name, entity_id, cooldown_min, control, method)"
+        " VALUES(?,?,?,?,?,?)",
         (
             fireplace_id,
             parsed["name"],
             parsed["entity_id"],
             parsed.get("cooldown_min", COOLDOWN_DEFAULT),
             parsed.get("control", "on"),
+            parsed.get("method", "smart"),
         ),
     )
-    await _set_rooms(conn, fireplace_id, parsed["room_ids"])
+    await _set_rooms(conn, fireplace_id, parsed.get("room_ids", []))
     await conn.commit()
     return fireplace_id
 
@@ -213,6 +234,9 @@ async def update(conn: aiosqlite.Connection, fireplace_id: str, body: dict[str, 
         await conn.execute(
             "UPDATE fireplaces SET last_lit_at = NULL, out_seen = 1 WHERE id = ?", (fireplace_id,)
         )
+        # Nor are its fires, or what was learned from them, this fireplace's.
+        await conn.execute("DELETE FROM fireplace_burns WHERE fireplace_id = ?", (fireplace_id,))
+        await conn.execute("DELETE FROM fireplace_effects WHERE fireplace_id = ?", (fireplace_id,))
     if rooms is not None:
         await _set_rooms(conn, fireplace_id, rooms)
     await conn.commit()
@@ -221,6 +245,8 @@ async def update(conn: aiosqlite.Connection, fireplace_id: str, body: dict[str, 
 
 async def delete(conn: aiosqlite.Connection, fireplace_id: str) -> bool:
     await conn.execute("DELETE FROM fireplace_rooms WHERE fireplace_id = ?", (fireplace_id,))
+    await conn.execute("DELETE FROM fireplace_burns WHERE fireplace_id = ?", (fireplace_id,))
+    await conn.execute("DELETE FROM fireplace_effects WHERE fireplace_id = ?", (fireplace_id,))
     cur = await conn.execute("DELETE FROM fireplaces WHERE id = ?", (fireplace_id,))
     await conn.commit()
     return cur.rowcount > 0
@@ -243,7 +269,8 @@ class Status:
 
     @property
     def setting_aside(self) -> bool:
-        return self.warm and self.fireplace.control == "on"
+        """Manual compensation and warm: its chosen rooms are set aside."""
+        return self.warm and self.fireplace.compensation == "manual"
 
 
 @dataclass(frozen=True)
@@ -263,6 +290,9 @@ class FireplaceMonitor:
         self._entities: frozenset[str] = frozenset()
         # Fireplaces between "lit" and "cooled down", with what was already logged.
         self._episode: dict[str, set[str]] = {}
+        # What Smart acts on, per fireplace: the learned rooms, once there are enough fires.
+        self._acting: dict[str, list[fire_learning.Effect]] = {}
+        self._now: datetime | None = None
         self._lock = asyncio.Lock()
 
     @property
@@ -272,22 +302,59 @@ class FireplaceMonitor:
     def statuses(self) -> list[Status]:
         return sorted(self._status.values(), key=lambda s: s.fireplace.name.lower())
 
+    def acting(self, fireplace_id: str) -> list[fire_learning.Effect]:
+        """The rooms Smart acts on for a fireplace (empty until it has learned)."""
+        return self._acting.get(fireplace_id, [])
+
+    def _warm_for(self, s: Status, fade_min: int) -> bool:
+        """Whether a fire still warms a room whose warmth lasts ``fade_min``."""
+        if s.state == LIT or s.signal_lost:
+            return True
+        last, now = s.fireplace.last_lit_at, self._now
+        return (
+            s.state == COOLING
+            and last is not None
+            and now is not None
+            and now < last + timedelta(minutes=fade_min)
+        )
+
     def set_aside_rooms(self) -> dict[str, str]:
         """Room id -> name of the fireplace setting it aside."""
-        return {
-            room: s.fireplace.name
-            for s in self.statuses()
-            if s.setting_aside
-            for room in s.fireplace.room_ids
-        }
+        out: dict[str, str] = {}
+        for s in self.statuses():
+            f = s.fireplace
+            if s.setting_aside:
+                out.update(dict.fromkeys(f.room_ids, f.name))
+            elif f.compensation == "smart":
+                for e in self.acting(f.id):
+                    if e.kind == "held" and self._warm_for(s, e.fade_min):
+                        out.setdefault(e.room_id, f.name)
+        return out
+
+    def eased_rooms(self) -> dict[str, float]:
+        """Room id -> °F its heating target is lowered by, for rooms Smart heats less."""
+        out: dict[str, float] = {}
+        for s in self.statuses():
+            if s.fireplace.compensation != "smart":
+                continue
+            for e in self.acting(s.fireplace.id):
+                if e.kind == "less" and self._warm_for(s, e.fade_min):
+                    out[e.room_id] = max(out.get(e.room_id, 0.0), e.ease_f)
+        return out
 
     def warmed_rooms(self) -> dict[str, bool]:
-        """Every room a watched fireplace warms -> whether one is warm now."""
+        """Every room a compensating fireplace warms -> whether one is warm now."""
         out: dict[str, bool] = {}
         for s in self._status.values():
-            if s.fireplace.control != "off":
-                for room in s.fireplace.room_ids:
-                    out[room] = out.get(room, False) or s.warm
+            f = s.fireplace
+            if f.compensation == "manual":
+                rooms = list(f.room_ids)
+            elif f.compensation == "smart":
+                rooms = [e.room_id for e in self.acting(f.id)]
+            else:
+                continue
+            for room in rooms:
+                out[room] = out.get(room, False) or s.warm
         return out
 
     async def evaluate(
@@ -307,6 +374,13 @@ class FireplaceMonitor:
     ) -> list[Transition]:
         fireplaces = await list_fireplaces(conn)
         self._entities = frozenset(f.entity_id for f in fireplaces)
+        self._now = now
+        effects = await fire_learning.load(conn)
+        counts = await fire_learning.fire_counts(conn, now=now)
+        self._acting = {
+            f.id: fire_learning.learned(effects.get(f.id, []), counts.get(f.id, 0))
+            for f in fireplaces
+        }
         notes: list[Transition] = []
         seen: dict[str, Status] = {}
         for f in fireplaces:
@@ -320,14 +394,24 @@ class FireplaceMonitor:
                     "UPDATE fireplaces SET last_lit_at = ?, out_seen = 0 WHERE id = ?",
                     (int(now.timestamp()), f.id),
                 )
+                await self._record_lit(conn, f.id, now)
             elif lit is False:
                 self._lit_since.pop(f.id, None)
                 if not out_seen:
                     out_seen = True
                     await conn.execute("UPDATE fireplaces SET out_seen = 1 WHERE id = ?", (f.id,))
+                    await conn.execute(
+                        "UPDATE fireplace_burns SET out_at = ? WHERE fireplace_id = ?"
+                        " AND out_at IS NULL",
+                        (int(now.timestamp()), f.id),
+                    )
             # Nobody saw it go out: hold its rooms longer than a normal cool-down.
             unseen = lit is None and not out_seen
-            hold = timedelta(minutes=f.cooldown_min)
+            if f.compensation == "smart":
+                # The longest any room it is learned to warm stays warm.
+                hold = timedelta(minutes=max((e.fade_min for e in self._acting[f.id]), default=0))
+            else:
+                hold = timedelta(minutes=f.cooldown_min)
             until = (
                 None if last is None else last + (max(hold, SIGNAL_LOST_HOLD) if unseen else hold)
             )
@@ -359,7 +443,7 @@ class FireplaceMonitor:
                 signal_lost=connected and unseen and state == COOLING,
             )
             seen[f.id] = status
-            if f.control != "off":
+            if f.compensation != "off":
                 notes.extend(self._notes(before, status, now))
             else:
                 # Ignored fireplaces have no fire in progress to report on later.
@@ -371,6 +455,31 @@ class FireplaceMonitor:
             del self._episode[gone]
         self._status = seen
         return notes
+
+    async def _record_lit(
+        self, conn: aiosqlite.Connection, fireplace_id: str, now: datetime
+    ) -> None:
+        """Record a fire: a new one, unless one is already burning (a restart),
+        or the last went out moments ago (a burner cycling on and off is one fire)."""
+        stamp = int(now.timestamp())
+        async with conn.execute(
+            "SELECT lit_at, out_at FROM fireplace_burns WHERE fireplace_id = ?"
+            " ORDER BY lit_at DESC LIMIT 1",
+            (fireplace_id,),
+        ) as cur:
+            last = await cur.fetchone()
+        if last is not None and last["out_at"] is None:
+            return
+        if last is not None and stamp - last["out_at"] <= RELIGHT.total_seconds():
+            await conn.execute(
+                "UPDATE fireplace_burns SET out_at = NULL WHERE fireplace_id = ? AND lit_at = ?",
+                (fireplace_id, last["lit_at"]),
+            )
+            return
+        await conn.execute(
+            "INSERT INTO fireplace_burns(fireplace_id, lit_at) VALUES(?, ?)",
+            (fireplace_id, stamp),
+        )
 
     def _notes(self, before: Status | None, status: Status, now: datetime) -> list[Transition]:
         """What to log for one fireplace: each thing once per fire, not once per flicker."""

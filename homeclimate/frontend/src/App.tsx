@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { NAV_ITEMS } from "./nav";
 import { Navigate, Route, Routes, NavLink } from "react-router";
 import Dashboard from "./pages/Dashboard";
@@ -36,10 +36,7 @@ import {
   type TimeZoneSource,
   AuthContext,
   type AuthMethod,
-  useSystem,
   useDevMode,
-  useTheme,
-  useAuth,
 } from "./contexts";
 import { notifyStateChanged } from "./stateEvents";
 import { browserZone } from "./time";
@@ -269,136 +266,8 @@ function AppRoot({ children }: { children: React.ReactNode }) {
 }
 
 // ---------------------------------------------------------------------------
-// Nav + SettingsDropdown
+// Nav
 // ---------------------------------------------------------------------------
-
-const THEME_CYCLE: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
-const THEME_LABEL: Record<Theme, string> = {
-  system: "🖥 Theme: System",
-  light: "☀️ Theme: Light",
-  dark: "🌙 Theme: Dark",
-};
-
-function SettingsDropdown() {
-  const { enabled, toggle } = useSystem();
-  const { theme, setTheme } = useTheme();
-  const { requireAuth, method, logout } = useAuth();
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
-
-  const handleSystemClick = () => {
-    setOpen(false);
-    setConfirm(true);
-  };
-
-  const handleConfirm = () => {
-    toggle();
-    setConfirm(false);
-  };
-
-  const handleCancel = () => setConfirm(false);
-
-  return (
-    <div className="settings-dropdown" ref={ref}>
-      <button
-        className="settings-gear-btn"
-        onClick={() => setOpen((o) => !o)}
-        aria-label="Settings"
-      >
-        ⚙️
-      </button>
-
-      {open && (
-        <div className="settings-menu">
-          <button className="settings-menu-item" onClick={handleSystemClick}>
-            <span
-              className="system-toggle-dot"
-              style={{ background: enabled ? "var(--green)" : "var(--gray-400)" }}
-            />
-            {enabled ? "System On" : "System Off"}
-          </button>
-          {/* Dev Mode is switched from Settings → Dev Mode. */}
-          <button
-            className="settings-menu-item"
-            title="Cycle the UI theme (System follows your browser/OS preference)"
-            onClick={() => setTheme(THEME_CYCLE[theme])}
-          >
-            {THEME_LABEL[theme]}
-          </button>
-          <a
-            className="settings-menu-item"
-            href="api/docs/"
-            onClick={(e) => {
-              e.preventDefault();
-              setOpen(false);
-              window.location.href = "api/docs/";
-            }}
-          >
-            📖 API Docs
-          </a>
-          {requireAuth && (
-            <>
-              <div className="settings-menu-status" role="status">
-                {method === "ingress"
-                  ? "🔒 Signed in via Home Assistant"
-                  : method === "session"
-                    ? "🔒 Signed in (direct access)"
-                    : "🔒 Authentication required"}
-              </div>
-              {method === "session" && (
-                <button
-                  className="settings-menu-item"
-                  onClick={() => {
-                    setOpen(false);
-                    void logout();
-                  }}
-                >
-                  🚪 Log out
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {confirm && (
-        <div
-          className="modal-backdrop"
-          onClick={(e) => e.target === e.currentTarget && handleCancel()}
-        >
-          <div className="modal">
-            <div className="modal-title">{enabled ? "Turn off system?" : "Turn on system?"}</div>
-            <p>
-              {enabled
-                ? "When system is disabled, all active cycles are terminated and all vents open."
-                : "When system is enabled, control will resume and cycles will restart based on current settings."}
-            </p>
-            <div className="modal-footer">
-              <button className="btn btn-secondary" onClick={handleCancel}>
-                Cancel
-              </button>
-              <button className="btn btn-primary" onClick={handleConfirm}>
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function BrandMark() {
   return (
@@ -454,16 +323,14 @@ function Nav() {
         </span>
       </NavLink>
 
-      {/* Desktop links */}
-      <div className="nav-links nav-links-desktop">{links}</div>
-
+      {/* Desktop links, at the right */}
       <div className="nav-right">
+        <div className="nav-links nav-links-desktop">{links}</div>
         {devMode && (
           <NavLink to="/settings?section=dev-mode" onClick={close} className="nav-dev-pill">
             Dev Mode On
           </NavLink>
         )}
-        <SettingsDropdown />
         {/* Hamburger — mobile only */}
         <button
           className="nav-hamburger"

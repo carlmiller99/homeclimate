@@ -344,7 +344,7 @@ The **Logs** page has two tabs:
 
 HomeClimate ships with built-in **OpenAPI (Swagger)** documentation. This provides an interactive playground to explore the REST API, view schema definitions, and test endpoints directly from your browser.
 
-- **Access:** Click the **📖 API Docs** button in the top banner of the web UI.
+- **Access:** **Settings → General → Open API Docs** in the web UI.
 - **Direct URL:** Available at `/api/docs` (or `/api/docs/` behind Home Assistant Ingress).
 - **Format:** The raw OpenAPI specification is available at `/api/docs/openapi.json`.
 

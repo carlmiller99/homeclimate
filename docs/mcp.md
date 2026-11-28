@@ -12,7 +12,7 @@ The MCP server is served over **Streamable HTTP** on a **dedicated port (default
 
 Two things are required before a client can connect:
 
-1. **Turn it on.** In the web UI, open the settings cog (⚙️) → **MCP** and toggle it on (red = off, green = on). It is **off by default** because it exposes the full write surface. The toggle takes effect immediately — no restart needed.
+1. **Turn it on.** In the web UI, open **Settings → Integrations** and turn on the MCP server (red = off, green = on). It is **off by default** because it exposes the full write surface. The toggle takes effect immediately — no restart needed.
 2. **Expose the port.** The MCP server listens on its own port; how it's published depends on your install:
 
 ### Home Assistant OS / Supervised
@@ -172,7 +172,7 @@ What the pieces do (consult the proxy's own docs for the authoritative list):
 
 ### Wiring it up
 
-1. **Turn MCP on in HomeClimate** (settings cog (⚙️) → **MCP**) and publish `9099/tcp`
+1. **Turn MCP on in HomeClimate** (**Settings → Integrations**) and publish `9099/tcp`
    only on the internal network the proxy can reach. **Do not expose `9099`
    publicly** — the auth proxy is meant to be the *only* public door; firewall
    the raw port off the internet.

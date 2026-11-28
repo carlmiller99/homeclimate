@@ -29,13 +29,13 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
 import aiosqlite
 
-from . import db, learning, solar
+from . import db, fire_learning, learning, solar
 
 FIT_DAYS = 30
 WINDOW_STEPS = 6  # half an hour of 5-minute readings
@@ -396,6 +396,52 @@ def fit(room_id: str, windows: list[Window], *, now: datetime) -> RoomModel:
     )
 
 
+# How long after a fire goes out a room may still be warmer for it.
+FIRE_AFTER = timedelta(hours=4)
+
+
+async def _fire_spans(conn: aiosqlite.Connection, since: datetime) -> list[tuple[int, int]]:
+    """Every fire since ``since``, as (lit, warm until) in Unix seconds.
+
+    Any room may be warmed by any fire until Smart has learned otherwise, so
+    these hours are left out of every room's model, not only the rooms a
+    fireplace is set to warm.
+    """
+    async with conn.execute(
+        "SELECT lit_at, out_at FROM fireplace_burns WHERE out_at IS NULL OR out_at >= ?",
+        (int(since.timestamp()),),
+    ) as cur:
+        rows = await cur.fetchall()
+    after = int(FIRE_AFTER.total_seconds())
+    # A signal left on, or lost while lit, is not a fire that lasts for ever.
+    longest = int(fire_learning.MAX_BURN.total_seconds())
+    return [
+        (
+            r["lit_at"],
+            min(
+                r["out_at"] if r["out_at"] is not None else r["lit_at"] + longest,
+                r["lit_at"] + longest,
+            )
+            + after,
+        )
+        for r in rows
+    ]
+
+
+def _mark_fires(
+    samples: list[learning.RoomSample], fires: list[tuple[int, int]]
+) -> list[learning.RoomSample]:
+    """The readings, with those taken while a fire may have warmed the room marked so."""
+    if not fires:
+        return samples
+    return [
+        replace(s, fireplace=True)
+        if not s.fireplace and any(lit <= s.ts.timestamp() < end for lit, end in fires)
+        else s
+        for s in samples
+    ]
+
+
 _fitting = asyncio.Lock()
 
 
@@ -405,8 +451,9 @@ async def fit_all(conn: aiosqlite.Connection, *, now: datetime) -> list[RoomMode
         since = now - timedelta(days=FIT_DAYS)
         models = []
         suns = await solar.for_rooms(conn)
+        fires = await _fire_spans(conn, since)
         for room in await db.get_all_rooms(conn):
-            samples = await learning.load(conn, room_id=room.id, since=since)
+            samples = _mark_fires(await learning.load(conn, room_id=room.id, since=since), fires)
             models.append(fit(room.id, windows_from(samples, suns.get(room.id)), now=now))
         # Replaced row by row, so a failure part-way leaves the old rows alone.
         await conn.executemany(

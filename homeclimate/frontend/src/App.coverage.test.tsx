@@ -27,6 +27,9 @@ vi.mock("./pages/Metrics", () => ({
   default: () => <div data-testid="metrics-page">metrics loaded</div>,
 }));
 
+const confirmIn = (name: string) =>
+  fireEvent.click(within(screen.getByTestId("confirm-dialog")).getByRole("button", { name }));
+
 const renderApp = (initialEntries: string[] = ["/"]) =>
   render(
     <MemoryRouter initialEntries={initialEntries}>
@@ -120,11 +123,11 @@ describe("AuthGate resilience", () => {
     // Not trapped on the spinner: the app renders, with the un-gated defaults
     // (method "open", requireAuth false) that the null status falls back to.
     expect(await screen.findByText(/Dashboard/i, { selector: ".page-title" })).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/Settings/i));
-    expect(await screen.findByText(/System On/i)).toBeInTheDocument();
-    // requireAuth defaulted to false → no auth status row, no Log out.
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Log out/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("link", { name: "Settings" })[0]);
+    expect(await screen.findByRole("button", { name: "Turn System Off" })).toBeInTheDocument();
+    // requireAuth defaulted to false → no sign-in row, no Log Out.
+    expect(screen.queryByText("Signed In")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Log Out" })).not.toBeInTheDocument();
   });
 
   it("drops back to the login screen when a later request 401s", async () => {
@@ -145,7 +148,7 @@ describe("AuthGate resilience", () => {
     fireEvent(window, new CustomEvent("homeclimate-unauthorized"));
 
     expect(await screen.findByRole("button", { name: /Sign in/i })).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Settings/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Toggle menu/i)).not.toBeInTheDocument();
   });
 
   it("re-checks on a 401 but stays on the app when the caller is still valid", async () => {
@@ -212,12 +215,11 @@ describe("AuthGate resilience", () => {
       authenticated: true,
       method: "none",
     });
-    renderApp();
+    renderApp(["/settings"]);
 
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    expect(await screen.findByRole("status")).toHaveTextContent(/Authentication required/i);
-    // No session to end, so no Log out control.
-    expect(screen.queryByText(/Log out/i)).not.toBeInTheDocument();
+    expect(await screen.findByText("Sign-in is required.")).toBeInTheDocument();
+    // No session to end, so no Log Out control.
+    expect(screen.queryByRole("button", { name: "Log Out" })).not.toBeInTheDocument();
   });
 });
 
@@ -236,16 +238,15 @@ describe("AppRoot seeding from the API", () => {
       vacation_mode: { enabled: false, return_at: null },
       eco_suspend: {},
     } as unknown as api.AppSettings);
-    renderApp();
+    renderApp(["/settings"]);
 
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    expect(await screen.findByText(/Theme: System/i)).toBeInTheDocument();
+    const theme = await screen.findByRole("radiogroup", { name: "Theme" });
+    expect(within(theme).getByRole("radio", { name: "System" })).toBeChecked();
     // "system" means no pinned attribute — prefers-color-scheme decides.
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
-    // dev_mode absent → no Dev Mode nav link.
-    expect(screen.queryByRole("link", { name: /Dev Mode/i })).not.toBeInTheDocument();
+    // dev_mode absent → no Dev Mode pill.
+    expect(screen.queryByRole("link", { name: "Dev Mode On" })).not.toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("link", { name: /Settings/i }));
     fireEvent.click(await screen.findByRole("link", { name: "Integrations" }));
     expect(await screen.findByText("Off")).toBeInTheDocument(); // MCP card
     // dev_mode absent → the Dev Mode section offers to turn it on.
@@ -256,14 +257,17 @@ describe("AppRoot seeding from the API", () => {
   it("renders with built-in defaults when both mount fetches fail", async () => {
     vi.mocked(api.getSystemStatus).mockRejectedValue(new Error("backend down"));
     vi.mocked(api.getSettings).mockRejectedValue(new Error("backend down"));
-    renderApp();
+    renderApp(["/settings"]);
 
     // Neither rejection escapes as an unhandled error, and the shell still
     // renders on its initial state (enabled, dev off, system theme, °F).
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    expect(await screen.findByText(/System On/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Turn System Off" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Dev Mode On" })).toBeNull();
-    expect(screen.getByText(/Theme: System/i)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("radiogroup", { name: "Theme" })).getByRole("radio", {
+        name: "System",
+      })
+    ).toBeChecked();
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
   });
 });
@@ -328,23 +332,19 @@ describe("in-flight toggles ignore a second request", () => {
   it("system toggle", async () => {
     const d = deferred<{ enabled: boolean }>();
     vi.mocked(api.setSystemEnabled).mockReturnValue(d.promise);
-    renderApp();
+    renderApp(["/settings"]);
 
-    const gear = await screen.findByLabelText(/Settings/i);
-    fireEvent.click(gear);
-    fireEvent.click(await screen.findByText(/System On/i));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    confirmIn("Turn System Off");
     await waitFor(() => expect(api.setSystemEnabled).toHaveBeenCalledTimes(1));
 
     // Still in flight — a second confirm must not fire a second request.
-    fireEvent.click(gear);
-    fireEvent.click(await screen.findByText(/System On/i));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    confirmIn("Turn System Off");
     expect(api.setSystemEnabled).toHaveBeenCalledTimes(1);
 
     d.resolve({ enabled: false });
-    fireEvent.click(gear);
-    expect(await screen.findByText(/System Off/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Turn System On" })).toBeInTheDocument();
   });
 
   it("dev-mode toggle", async () => {
@@ -388,61 +388,17 @@ describe("in-flight toggles ignore a second request", () => {
 
   it("keeps the system state the server reported when the toggle fails", async () => {
     vi.mocked(api.setSystemEnabled).mockRejectedValue(new Error("nope"));
-    renderApp();
+    renderApp(["/settings"]);
 
-    const gear = await screen.findByLabelText(/Settings/i);
-    fireEvent.click(gear);
-    fireEvent.click(await screen.findByText(/System On/i));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    confirmIn("Turn System Off");
     await waitFor(() => expect(api.setSystemEnabled).toHaveBeenCalledTimes(1));
 
     // The failure is swallowed and the UI stays on the last known state — and,
     // crucially, the guard is released so a retry is possible.
-    fireEvent.click(gear);
-    expect(await screen.findByText(/System On/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/System On/i));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn System Off" }));
+    confirmIn("Turn System Off");
     await waitFor(() => expect(api.setSystemEnabled).toHaveBeenCalledTimes(2));
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Confirm modals
-// ---------------------------------------------------------------------------
-
-describe("confirm modals", () => {
-  const backdrop = (container: HTMLElement) =>
-    container.querySelector(".modal-backdrop") as HTMLElement;
-
-  it("words the system modal for turning the system back ON", async () => {
-    vi.mocked(api.getSystemStatus).mockResolvedValue({ enabled: false, dev_mode: false });
-    vi.mocked(api.setSystemEnabled).mockResolvedValue({ enabled: true });
-    renderApp();
-
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    fireEvent.click(await screen.findByText(/System Off/i));
-
-    expect(await screen.findByText(/Turn on system\?/i)).toBeInTheDocument();
-    expect(screen.getByText(/control will resume and cycles will restart/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Turn off system\?/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Confirm/i }));
-    await waitFor(() => expect(api.setSystemEnabled).toHaveBeenCalledWith(true));
-  });
-
-  it("closes the system modal on a backdrop click but not on a click inside it", async () => {
-    const { container } = renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    fireEvent.click(await screen.findByText(/System On/i));
-    await screen.findByText(/Turn off system\?/i);
-
-    // A click that lands on the dialog itself must not dismiss it.
-    fireEvent.click(container.querySelector(".modal") as HTMLElement);
-    expect(screen.getByText(/Turn off system\?/i)).toBeInTheDocument();
-
-    fireEvent.click(backdrop(container));
-    await waitFor(() => expect(screen.queryByText(/Turn off system\?/i)).not.toBeInTheDocument());
-    expect(api.setSystemEnabled).not.toHaveBeenCalled();
   });
 });
 
@@ -454,7 +410,7 @@ describe("Nav", () => {
   it("shows the Dev Mode pill outside the mobile menu, and menu links close the menu", async () => {
     vi.mocked(api.getSystemStatus).mockResolvedValue({ enabled: true, dev_mode: true });
     const { container } = renderApp();
-    await screen.findByLabelText(/Settings/i);
+    await screen.findByLabelText(/Toggle menu/i);
 
     // The pill sits in the always-visible nav row, so it is reachable on a
     // phone without opening the menu.
@@ -469,23 +425,9 @@ describe("Nav", () => {
     await waitFor(() => expect(container.querySelector(".nav-mobile-menu")).toBeNull());
   });
 
-  it("keeps the settings dropdown open when the mousedown lands inside it", async () => {
-    const { container } = renderApp();
-    fireEvent.click(await screen.findByLabelText(/Settings/i));
-    const menu = container.querySelector(".settings-menu") as HTMLElement;
-    expect(menu).not.toBeNull();
-
-    // The outside-click watcher listens on mousedown, so pressing inside the
-    // menu (e.g. starting a drag on the theme row) must not dismiss it.
-    fireEvent.mouseDown(menu);
-    expect(screen.getByText(/System On/i)).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByText(/Theme: System/i));
-    expect(screen.getByText(/System On/i)).toBeInTheDocument();
-  });
-
   it("hides the Dev Mode link from both menus when dev mode is off", async () => {
     const { container } = renderApp();
-    await screen.findByLabelText(/Settings/i);
+    await screen.findByLabelText(/Toggle menu/i);
     expect(screen.queryByRole("link", { name: /Dev Mode/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText(/Toggle menu/i));

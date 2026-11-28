@@ -346,7 +346,8 @@ CREATE TABLE IF NOT EXISTS zone_sides (
 
 -- Fireplaces (backend/fireplace.py): the entity that says one is lit, the
 -- rooms it warms, and what to do about it. last_lit_at is Unix seconds, so a
--- cool-down survives a restart.
+-- cool-down survives a restart. Fireplace Compensation is control 'off', or
+-- 'on' with method 'smart' (learned) or 'manual' (the rooms chosen).
 CREATE TABLE IF NOT EXISTS fireplaces (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -355,7 +356,29 @@ CREATE TABLE IF NOT EXISTS fireplaces (
     control TEXT NOT NULL DEFAULT 'watch' CHECK (control IN ('off', 'watch', 'on')),
     last_lit_at INTEGER,
     -- 0 while the last clear reading was "lit"; 1 once it has been seen out.
-    out_seen INTEGER NOT NULL DEFAULT 1
+    out_seen INTEGER NOT NULL DEFAULT 1,
+    method TEXT NOT NULL DEFAULT 'manual'
+);
+-- Each fire: when it was lit and when it went out (Unix seconds; out_at NULL
+-- while it burns). Kept for every fireplace, so Smart can learn from them.
+CREATE TABLE IF NOT EXISTS fireplace_burns (
+    fireplace_id TEXT NOT NULL,
+    lit_at INTEGER NOT NULL,
+    out_at INTEGER,
+    PRIMARY KEY (fireplace_id, lit_at)
+);
+-- What Smart learned (backend/fire_learning.py): per fireplace and room, how
+-- fast the fire warms the room (°F an hour), how soon it is felt and how long
+-- the warmth lasts once it is out, from how many fires.
+CREATE TABLE IF NOT EXISTS fireplace_effects (
+    fireplace_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    fires INTEGER NOT NULL,
+    rise REAL NOT NULL,
+    lag_min INTEGER NOT NULL,
+    fade_min INTEGER NOT NULL,
+    fitted_at INTEGER NOT NULL,
+    PRIMARY KEY (fireplace_id, room_id)
 );
 CREATE TABLE IF NOT EXISTS fireplace_rooms (
     fireplace_id TEXT NOT NULL,
@@ -700,6 +723,7 @@ async def init_db(conn: aiosqlite.Connection) -> list[tuple[str, str]]:
     await _migrate_metrics_retention(conn)
     # Data migration: each zone's own Auto side, and no more Watch Only (0.5.25)
     await _migrate_zone_modes(conn)
+    await _migrate_fireplace_burns(conn)
     # Data migration: force sanitized-name uniqueness across rooms (Issue #519)
     renames = await _migrate_room_name_uniqueness(conn)
     log.info("Database initialised")
@@ -1011,6 +1035,60 @@ async def _migrate_zone_modes(conn: aiosqlite.Connection) -> None:
     )
     await conn.execute("UPDATE zone_balance SET level='off' WHERE level='watch'")
     await conn.execute("UPDATE fireplaces SET control='off' WHERE control='watch'")
+    await conn.execute(
+        "INSERT INTO system_settings(key,value) VALUES(?,?)"
+        " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (sentinel, "1"),
+    )
+    await conn.commit()
+
+
+async def _migrate_fireplace_burns(conn: aiosqlite.Connection) -> None:
+    """One-time: rebuild past fires from the event log, so Smart starts learning
+    from what is already known (0.5.26).
+
+    A fire runs from its "lit" entry to its "is out" (cooling) entry. One whose
+    cool-down was never logged ends its cool-down before the "cooled down"
+    entry. Sentinel-guarded; an entry naming no known fireplace is skipped.
+    """
+    sentinel = "migration_fireplace_burns_v1"
+    async with conn.execute("SELECT value FROM system_settings WHERE key=?", (sentinel,)) as cur:
+        if await cur.fetchone():
+            return
+    async with conn.execute("SELECT id, name, cooldown_min FROM fireplaces") as cur:
+        fireplaces = {r["name"]: (r["id"], r["cooldown_min"]) for r in await cur.fetchall()}
+    async with conn.execute(
+        "SELECT timestamp, details FROM event_log WHERE category='fireplace' ORDER BY id"
+    ) as cur:
+        rows = list(await cur.fetchall())
+    lit: dict[str, int] = {}
+    burns: list[tuple[str, int, int]] = []
+    for row in rows:
+        try:
+            details = json.loads(row["details"] or "{}")
+            parsed = datetime.fromisoformat(row["timestamp"])
+            # The event log keeps naive UTC (event_logger), not local time.
+            at = int((parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp())
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(details, dict):
+            continue
+        known = fireplaces.get(details.get("fireplace"))
+        if known is None:
+            continue
+        fid, cooldown = known
+        event = details.get("event")
+        if event == "lit":
+            lit.setdefault(fid, at)
+        elif event == "cooling" and fid in lit:
+            burns.append((fid, lit.pop(fid), at))
+        elif event == "out" and fid in lit:
+            start = lit.pop(fid)
+            burns.append((fid, start, max(start, at - cooldown * 60)))
+    await conn.executemany(
+        "INSERT OR IGNORE INTO fireplace_burns(fireplace_id, lit_at, out_at) VALUES(?,?,?)",
+        burns,
+    )
     await conn.execute(
         "INSERT INTO system_settings(key,value) VALUES(?,?)"
         " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -1497,6 +1575,11 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE zone_profiles ADD COLUMN mode TEXT NOT NULL DEFAULT 'follow'",
             "ALTER TABLE building_modes ADD COLUMN opposite_allowed INTEGER NOT NULL DEFAULT 1",
         ),
+    ),
+    Migration(
+        29,
+        "Add Smart or Manual Fireplace Compensation to fireplaces",
+        ("ALTER TABLE fireplaces ADD COLUMN method TEXT NOT NULL DEFAULT 'manual'",),
     ),
 )
 
