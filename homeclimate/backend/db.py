@@ -1066,7 +1066,9 @@ async def _migrate_fireplace_burns(conn: aiosqlite.Connection) -> None:
     for row in rows:
         try:
             details = json.loads(row["details"] or "{}")
-            at = int(datetime.fromisoformat(row["timestamp"]).timestamp())
+            parsed = datetime.fromisoformat(row["timestamp"])
+            # The event log keeps naive UTC (event_logger), not local time.
+            at = int((parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp())
         except (TypeError, ValueError):
             continue
         if not isinstance(details, dict):

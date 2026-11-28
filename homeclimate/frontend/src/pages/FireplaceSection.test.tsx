@@ -121,7 +121,9 @@ describe("Fireplace section", () => {
     expect(screen.getByText("Loading fireplaces…")).toBeInTheDocument();
     const c = await card();
     expect(within(c).getByRole("status")).toHaveTextContent("Out");
-    expect(within(c).getByText(`Lit while ${entityName("switch.relay")} is on`)).toBeInTheDocument();
+    expect(
+      within(c).getByText(`Lit while ${entityName("switch.relay")} is on`)
+    ).toBeInTheDocument();
     expect(mode(c, "Manual")).toBeChecked();
     expect(
       within(c).getByText(
@@ -152,7 +154,9 @@ describe("Fireplace section", () => {
       expect(within(c).getByRole("button", { name: "Great Room" })).toBeEnabled()
     );
     fireEvent.click(within(c).getByRole("button", { name: "Great Room" }));
-    await waitFor(() => expect(fp.saveFireplace).toHaveBeenLastCalledWith("f1", { room_ids: ["r3"] }));
+    await waitFor(() =>
+      expect(fp.saveFireplace).toHaveBeenLastCalledWith("f1", { room_ids: ["r3"] })
+    );
     const lasts = within(c).getByLabelText("Warmth lasts for Hearth, in minutes");
     await waitFor(() => expect(lasts).toBeEnabled());
     fireEvent.change(lasts, { target: { value: "30" } });
@@ -253,6 +257,15 @@ describe("Fireplace section", () => {
       within(c).getByText("It does not warm any room enough to change its heating.")
     ).toBeInTheDocument();
     expect(within(c).getByText("3 other rooms are not warmed by it")).toBeInTheDocument();
+  });
+
+  it("says when it has enough fires but has not learned from them yet", async () => {
+    vi.mocked(fp.getFireplaces).mockResolvedValue(list({ ...LEARNED, effects: [] }));
+    show();
+    const c = await card();
+    expect(
+      within(c).getByText("It has enough fires. What it learned shows after tonight's learning.")
+    ).toBeInTheDocument();
   });
 
   it("names a learned room that has since been removed", async () => {

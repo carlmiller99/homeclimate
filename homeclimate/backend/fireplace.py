@@ -52,6 +52,8 @@ SIGNAL_LOST_HOLD = timedelta(hours=3)
 # A fire "lit" this long is more likely a signal left on; say so once.
 LONG_BURN = timedelta(hours=12)
 LOST, LONG = "signal_lost", "long_burn"
+# Lit again this soon after going out: the same fire (a burner cycling).
+RELIGHT = timedelta(minutes=30)
 
 
 class FireplaceError(UserError):
@@ -392,15 +394,7 @@ class FireplaceMonitor:
                     "UPDATE fireplaces SET last_lit_at = ?, out_seen = 0 WHERE id = ?",
                     (int(now.timestamp()), f.id),
                 )
-                # A new fire, unless one is already burning (a flicker, or a restart).
-                await conn.execute(
-                    "INSERT INTO fireplace_burns(fireplace_id, lit_at)"
-                    " SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM fireplace_burns"
-                    " WHERE fireplace_id = ? AND out_at IS NULL)"
-                    # Relit within the second it went out: the same fire.
-                    " ON CONFLICT(fireplace_id, lit_at) DO UPDATE SET out_at = NULL",
-                    (f.id, int(now.timestamp()), f.id),
-                )
+                await self._record_lit(conn, f.id, now)
             elif lit is False:
                 self._lit_since.pop(f.id, None)
                 if not out_seen:
@@ -461,6 +455,31 @@ class FireplaceMonitor:
             del self._episode[gone]
         self._status = seen
         return notes
+
+    async def _record_lit(
+        self, conn: aiosqlite.Connection, fireplace_id: str, now: datetime
+    ) -> None:
+        """Record a fire: a new one, unless one is already burning (a restart),
+        or the last went out moments ago (a burner cycling on and off is one fire)."""
+        stamp = int(now.timestamp())
+        async with conn.execute(
+            "SELECT lit_at, out_at FROM fireplace_burns WHERE fireplace_id = ?"
+            " ORDER BY lit_at DESC LIMIT 1",
+            (fireplace_id,),
+        ) as cur:
+            last = await cur.fetchone()
+        if last is not None and last["out_at"] is None:
+            return
+        if last is not None and stamp - last["out_at"] <= RELIGHT.total_seconds():
+            await conn.execute(
+                "UPDATE fireplace_burns SET out_at = NULL WHERE fireplace_id = ? AND lit_at = ?",
+                (fireplace_id, last["lit_at"]),
+            )
+            return
+        await conn.execute(
+            "INSERT INTO fireplace_burns(fireplace_id, lit_at) VALUES(?, ?)",
+            (fireplace_id, stamp),
+        )
 
     def _notes(self, before: Status | None, status: Status, now: datetime) -> list[Transition]:
         """What to log for one fireplace: each thing once per fire, not once per flicker."""

@@ -112,7 +112,13 @@ def measure(
     end = burn.out_at + FADE_WATCH
     run = [s for s in samples if burn.lit_at <= s.ts <= end]
     usable = [
-        s for s in run if s.room_temp is not None and s.outside_temp is not None and not s.opening
+        s
+        for s in run
+        if s.room_temp is not None
+        and s.outside_temp is not None
+        and not s.opening
+        and not s.aux_heat
+        and (s.hvac_action in room_model.ACTIONS or s.hvac_action == "fan")
     ]
     expected = (end - burn.lit_at) / STEP + 1
     if not usable or usable[0].ts - burn.lit_at > STEP or len(usable) < COVERAGE * expected:

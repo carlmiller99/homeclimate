@@ -25,7 +25,7 @@ A fireplace that was On before 0.5.26 is Manual, with the rooms and cool-down it
 
 ### How Smart learns
 
-Every fire is recorded, whatever the setting, so Smart has fires to learn from when you choose it. Fires recorded in the log before 0.5.26 are read back too.
+Every fire is recorded, whatever the setting, so Smart has fires to learn from when you choose it. A fire lit again within 30 minutes of going out (a burner cycling on its own thermostat) is the same fire. Fires recorded in the log before 0.5.26 are read back too.
 
 Each night, after the rooms' own models are fitted (see [Smart Learning](./smart-learning.md)), HomeClimate looks at each fire of an hour or more (up to 12 hours) from the last 60 days. For every room it runs the room's model forward from the moment the fire was lit, with the heating and cooling that actually ran, and compares that with the room's real temperature. The difference is the fire's doing. From it come three numbers per room:
 
@@ -38,10 +38,10 @@ Each room keeps the middle value over its fires. A room needs readings for most 
 Once a fireplace has **5 fires** to learn from, the card shows **What It Learned**, and Smart acts on it:
 
 - a room it warms by **1 °F an hour or more** is set aside while the fire burns and for that room's own warmth time after;
-- a room it warms by **0.3 to 1 °F an hour** is **heated less**: its heating target is lowered by its rate, up to 2 °F, while the fire burns and for its warmth time. Its cooling target is left where it is, and a hold is never changed;
+- a room it warms by **0.3 to 1 °F an hour** is **heated less**: when it is kept between a Heating and a Cooling Target, its Heating Target is lowered by its rate, up to 2 °F, while the fire burns and for its warmth time. Its Cooling Target is left where it is. A single target (a hold, or a schedule block or occupancy with one temperature) is not changed, since lowering it would also start cooling sooner;
 - the rest are not touched.
 
-Until then the card shows how many fires it has and, from two fires on, the rooms it suspects. Changing the fireplace's signal forgets its fires and what was learned.
+Until then the card shows how many fires it has and, from two fires on, the rooms it suspects. Only the last 60 days of fires count, so after a summer without fires it learns again from the first fires of the winter. Changing the fireplace's signal forgets its fires and what was learned.
 
 ## What "set aside" means
 

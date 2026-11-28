@@ -115,7 +115,9 @@ def test_a_fire_without_enough_readings_says_nothing():
     assert fire_learning.measure(_still(), opened, burn) is None
     # Readings only at the very start and in the cool-down: nothing to fit a rise to.
     sparse = [
-        s for s in samples if s.ts <= burn.lit_at + timedelta(minutes=30) or s.ts > burn.out_at
+        s
+        for s in samples
+        if s.ts <= burn.lit_at + timedelta(minutes=30) or s.ts > burn.lit_at + timedelta(minutes=40)
     ]
     short = fire_learning.Burn(burn.lit_at, burn.lit_at + timedelta(minutes=40))
     assert fire_learning.measure(_still(), sparse, short) is None
@@ -233,7 +235,8 @@ async def test_past_fires_are_rebuilt_from_the_event_log():
         await conn.execute(
             "INSERT INTO event_log(timestamp, level, category, message, details)"
             " VALUES(?, 'info', 'fireplace', 'x', ?)",
-            (at.isoformat(), details),
+            # As the event logger writes it: naive UTC.
+            (at.replace(tzinfo=None).isoformat(), details),
         )
 
     t = NOW - timedelta(days=3)
@@ -246,6 +249,11 @@ async def test_past_fires_are_rebuilt_from_the_event_log():
     await log(t2 + timedelta(hours=1), '{"fireplace": "Hearth", "event": "out"}')
     # Skipped: another fireplace, junk, a list, an "out" with no fire.
     await log(t2, '{"fireplace": "Gone", "event": "lit"}')
+    await conn.execute(
+        "INSERT INTO event_log(timestamp, level, category, message, details)"
+        " VALUES(?, 'info', 'fireplace', 'x', '{\"fireplace\": \"Gone\", \"event\": \"out\"}')",
+        (t2.isoformat(),),
+    )
     await log(t2, "not json")
     await log(t2, "[1]")
     await log(t2, '{"fireplace": "Hearth", "event": "out"}')

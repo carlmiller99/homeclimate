@@ -1148,7 +1148,7 @@ async def _fireplaces_snapshot(request: web.Request, *, refresh: bool = False) -
                         "acting": e.room_id in acting,
                         "now": (
                             "held"
-                            if warm and e.room_id in acting and e.room_id in held
+                            if warm and e.room_id in acting and held.get(e.room_id) == f.name
                             else "less"
                             if warm and e.room_id in acting and e.room_id in eased
                             else None

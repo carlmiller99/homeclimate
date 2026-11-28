@@ -69,18 +69,18 @@ def set_fire_easing(provider: Callable[[], dict[str, float]] | None) -> None:
 def _ease_for_fire(ar: ActiveRoom) -> ActiveRoom:
     """Heat a room a lit fire is warming a little to a lower target.
 
-    Only heating is eased: a single target becomes a band with the cooling
-    side where it was. A hold is left alone; it is what was asked for.
+    Only a room kept between a Heating and a Cooling Target is eased, and only
+    its heating side: the cooling side stays where it is. A single target (a
+    hold, a schedule block or occupancy with one temperature) is left alone,
+    since lowering it would also lower where cooling starts, against the fire.
     """
-    if _fire_easing is None or ar.source in ("idle", "override"):
+    if _fire_easing is None or ar.source == "override" or ar.heat_to is None:
         return ar
     ease = _fire_easing().get(ar.room.id, 0.0)
     if ease <= 0:
         return ar
-    heat = ar.heat_to if ar.heat_to is not None else ar.target_temp
-    cool = ar.cool_to if ar.cool_to is not None else ar.target_temp
-    lowered = heat - ease
-    return replace(ar, target_temp=lowered, heat_to=lowered, cool_to=cool)
+    lowered = ar.heat_to - ease
+    return replace(ar, target_temp=lowered, heat_to=lowered)
 
 
 async def get_active_rooms(

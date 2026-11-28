@@ -474,6 +474,16 @@ async def test_every_fire_is_recorded(client, fake_ha, house):
     await fake_ha.set_entity_state(RELAY, "off")
     [(lit2, out)] = await burns()
     assert lit2 == lit and out is not None
+    # Lit again moments later (a burner cycling): the same fire goes on.
+    await fake_ha.set_entity_state(RELAY, "on")
+    assert await burns() == [(lit, None)]
+    await fake_ha.set_entity_state(RELAY, "off")
+    # Lit again much later: a new fire.
+    monitor = client.app["scheduler"].fireplaces
+    later = datetime.now(UTC) + timedelta(hours=2)
+    fake_ha.seed_state(RELAY, "on", {})
+    await monitor.evaluate(conn, fake_ha.get_state, later)
+    assert len(await burns()) == 2
     # A new signal is a new fireplace as far as its history goes.
     await client.put(f"/api/fireplaces/{f['id']}", json={"entity_id": "switch.other"})
     assert await burns() == []
@@ -514,6 +524,16 @@ async def test_smart_holds_back_and_heats_less_what_it_learned(client, fake_ha, 
     kitchen = next(ar for ar in await get_active_rooms(conn, T1) if ar.room.id == house["kitchen"])
     assert (kitchen.heat_to, kitchen.cool_to) == (69.4, 70)
 
+    # A single target (a schedule block, say) is left alone: lowering it would
+    # start cooling sooner. A hold is never changed.
+    from backend.engine.room_manager import ActiveRoom, _ease_for_fire
+
+    single = ActiveRoom(room=kitchen.room, target_temp=70.0, source="schedule")
+    assert _ease_for_fire(single) is single
+    held = ActiveRoom(
+        room=kitchen.room, target_temp=70.0, source="override", heat_to=70.0, cool_to=74.0
+    )
+    assert _ease_for_fire(held) is held
     # Out: each room stays warm for its own fade, the fireplace for the longest.
     await fake_ha.set_entity_state(RELAY, "off")
     status = monitor.statuses()[0]

@@ -98,7 +98,11 @@ function Learned({ f, rooms }: { f: Fireplace; rooms: Room[] }) {
       <p className="field-help">
         How fast each room warms while it burns, and how long the warmth lasts once it is out.
       </p>
-      {acting.length === 0 ? (
+      {f.effects.length === 0 ? (
+        <p className="field-help">
+          It has enough fires. What it learned shows after tonight&apos;s learning.
+        </p>
+      ) : acting.length === 0 ? (
         <p className="field-help">It does not warm any room enough to change its heating.</p>
       ) : (
         <div className="fp-table-wrap">

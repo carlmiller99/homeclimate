@@ -35,7 +35,7 @@ from typing import Any
 
 import aiosqlite
 
-from . import db, learning, solar
+from . import db, fire_learning, learning, solar
 
 FIT_DAYS = 30
 WINDOW_STEPS = 6  # half an hour of 5-minute readings
@@ -413,8 +413,18 @@ async def _fire_spans(conn: aiosqlite.Connection, since: datetime) -> list[tuple
     ) as cur:
         rows = await cur.fetchall()
     after = int(FIRE_AFTER.total_seconds())
+    # A signal left on, or lost while lit, is not a fire that lasts for ever.
+    longest = int(fire_learning.MAX_BURN.total_seconds())
     return [
-        (r["lit_at"], (r["out_at"] if r["out_at"] is not None else 1 << 62) + after) for r in rows
+        (
+            r["lit_at"],
+            min(
+                r["out_at"] if r["out_at"] is not None else r["lit_at"] + longest,
+                r["lit_at"] + longest,
+            )
+            + after,
+        )
+        for r in rows
     ]
 
 

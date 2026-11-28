@@ -386,5 +386,6 @@ async def test_every_fire_is_left_out_of_every_room():
     assert len(spans) == 2
     lit, end = spans[0]
     assert end - lit == 2 * 3600 + 4 * 3600
-    assert spans[1][1] > 1 << 61
+    # Still burning: capped at the longest a fire can be, not for ever.
+    assert spans[1][1] - spans[1][0] == 12 * 3600 + 4 * 3600
     await conn.close()
